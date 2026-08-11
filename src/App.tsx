@@ -125,14 +125,18 @@ export default function App() {
             keyframe_id: `${r.video_id}/${r.frame_id.toString().padStart(4, '0')}`,
             video_id: r.video_id,
             frame_id: r.frame_id,
-            timestamp: r.frame_id / 25.0,
+            timestamp: r.timestamp ?? r.frame_id / 25.0,
             source: 'visual',
             score: r.score,
             final_score: r.score,
             fused_score: r.score,
             vlm_score: r.score,
             rank: idx + 1,
-            source_ranks: { visual: idx + 1, caption: idx + 2 },
+            source_ranks: { visual: idx + 1 },
+            metadata: {
+              watch_url: r.watch_url,
+              keyframe_index: r.keyframe_index,
+            },
           }));
           setCandidates(mapped);
         } else if (result.task_type === 'QA') {
@@ -256,22 +260,35 @@ export default function App() {
     }
   };
 
-  const handleSelectFrame = (vid: string, fid: number) => {
+  const handleSelectFrame = async (vid: string, fid: number) => {
     const existing = candidates.find((c) => c.video_id === vid && c.frame_id === fid);
     if (existing) {
       setSelectedCandidate(existing);
     } else {
-      setSelectedCandidate({
-        candidate_id: `cand_${vid}_${fid}`,
-        keyframe_id: `${vid}/${fid.toString().padStart(4, '0')}`,
-        video_id: vid,
-        frame_id: fid,
-        timestamp: fid / 25.0,
-        source: 'visual',
-        score: 0.85,
-        final_score: 0.85,
-        rank: 99,
-      });
+      try {
+        const detail = await api.getKeyframeDetail(vid, fid);
+        const watchUrl = detail.watch_url || (detail.metadata?.watch_url as string | undefined);
+        setSelectedCandidate({
+          candidate_id: `cand_${vid}_${fid}`,
+          keyframe_id: detail.keyframe_id || `${vid}/${fid.toString().padStart(4, '0')}`,
+          video_id: vid,
+          frame_id: fid,
+          timestamp: detail.timestamp,
+          source: 'visual',
+          score: 0,
+          final_score: undefined,
+          fused_score: undefined,
+          vlm_score: undefined,
+          rank: 99,
+          metadata: {
+            ...detail.metadata,
+            watch_url: watchUrl,
+            keyframe_index: detail.keyframe_index,
+          },
+        });
+      } catch (err) {
+        console.error(`Failed to fetch keyframe detail for ${vid}/${fid}:`, err);
+      }
     }
   };
 

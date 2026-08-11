@@ -37,10 +37,21 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
   }, [videoId, frameId]);
 
   const allFrames = [
-    ...(data?.before.map(f => ({ frame_id: f.frame_id, timestamp: f.frame_id / 25.0, image_path: f.image_url })) || []),
-    { frame_id: frameId, timestamp: frameId / 25.0, image_path: data?.current.image_url || `/data/mock/images/${videoId}_${frameId}.jpg` },
-    ...(data?.after.map(f => ({ frame_id: f.frame_id, timestamp: f.frame_id / 25.0, image_path: f.image_url })) || []),
-  ].sort((a, b) => a.frame_id - b.frame_id);
+    ...(data?.before.map(f => ({ frame_id: f.frame_id, timestamp: f.timestamp ?? f.frame_id / 25.0, image_path: f.image_url })) || []),
+    { frame_id: frameId, timestamp: data?.current.timestamp ?? frameId / 25.0, image_path: data?.current.image_url || `/data/mock/images/${videoId}_${frameId}.jpg` },
+    ...(data?.after.map(f => ({ frame_id: f.frame_id, timestamp: f.timestamp ?? f.frame_id / 25.0, image_path: f.image_url })) || []),
+  ];
+
+  const prevFrameId = data?.before && data.before.length > 0
+    ? data.before[data.before.length - 1].frame_id
+    : Math.max(1, frameId - 1);
+
+  const nextFrameId = data?.after && data.after.length > 0
+    ? data.after[0].frame_id
+    : frameId + 1;
+
+  const hasPrev = Boolean(data?.before && data.before.length > 0);
+  const hasNext = Boolean(data?.after && data.after.length > 0);
 
   return (
     <div className="bg-slate-50 border-t border-slate-200 p-3 space-y-2">
@@ -51,10 +62,10 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
 
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
         <button
-          onClick={() => onSelectFrame(videoId, Math.max(1, frameId - 25))}
-          disabled={frameId <= 1}
+          onClick={() => onSelectFrame(videoId, prevFrameId)}
+          disabled={data ? !hasPrev : frameId <= 1}
           className="p-1.5 rounded bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 disabled:opacity-30 shrink-0"
-          title="Previous second (-25 frames)"
+          title="Previous neighbor keyframe"
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
@@ -92,9 +103,10 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
         </div>
 
         <button
-          onClick={() => onSelectFrame(videoId, frameId + 25)}
-          className="p-1.5 rounded bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0"
-          title="Next second (+25 frames)"
+          onClick={() => onSelectFrame(videoId, nextFrameId)}
+          disabled={data ? !hasNext : false}
+          className="p-1.5 rounded bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 disabled:opacity-30 shrink-0"
+          title="Next neighbor keyframe"
         >
           <ChevronRight className="w-4 h-4" />
         </button>

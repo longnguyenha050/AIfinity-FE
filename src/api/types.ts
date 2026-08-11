@@ -95,6 +95,9 @@ export interface KISCandidate {
   video_id: string;
   frame_id: number;
   score: number;
+  timestamp?: number | null;
+  watch_url?: string | null;
+  keyframe_index?: number | null;
 }
 
 export interface KISResult {
@@ -142,6 +145,8 @@ export interface KeyframeDetail {
   frame_id: number;
   timestamp: number;
   image_url: string;
+  watch_url?: string | null;
+  keyframe_index?: number | null;
   metadata: Record<string, unknown>;
 }
 

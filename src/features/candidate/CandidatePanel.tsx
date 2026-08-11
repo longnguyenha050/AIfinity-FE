@@ -5,6 +5,7 @@ import { Button } from '../../components/Button';
 import { Tabs } from '../../components/Tabs';
 import { ScoreBreakdown } from '../results/ScoreBreakdown';
 import { SurroundingFrames } from './SurroundingFrames';
+import { getYouTubeVideoId } from '../../utils/youtube';
 import { X, Check } from 'lucide-react';
 
 interface CandidatePanelProps {
@@ -33,7 +34,9 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
   };
 
   const finalScore = candidate.final_score ?? candidate.fused_score ?? candidate.score;
-
+  const watchUrl = typeof candidate.metadata?.watch_url === 'string' ? candidate.metadata.watch_url : undefined;
+  const youtubeId = getYouTubeVideoId(watchUrl);
+  const startTime = Math.floor(candidate.timestamp ?? 0);
   const tabsList = [
     { id: 'scores', label: 'Score Breakdown' },
     { id: 'caption', label: 'Caption Text' },
@@ -79,20 +82,31 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
       <div className="flex flex-col space-y-0 divide-y divide-slate-200">
         {/* Top Split Layout: High-Res Keyframe Preview + Compact Meta */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-slate-50">
-          {/* Main Keyframe Image */}
+          {/* Main Preview: YouTube Video Player or Keyframe Image */}
           <div className="relative aspect-video bg-slate-900 rounded-lg overflow-hidden border border-slate-200 shadow-sm flex items-center justify-center">
-            <img
-              src={
-                candidate.image_path ||
-                `https://picsum.photos/seed/${candidate.video_id}_${candidate.frame_id}/640/360`
-              }
-              alt={`${candidate.video_id}_${candidate.frame_id}`}
-              className="w-full h-full object-cover"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src =
-                  'https://placehold.co/640x360/0f172a/94a3b8?text=Keyframe+Image';
-              }}
-            />
+            {youtubeId ? (
+              <iframe
+                key={`${youtubeId}_${startTime}`}
+                src={`https://www.youtube-nocookie.com/embed/${youtubeId}?start=${startTime}&autoplay=1&controls=1`}
+                title={`YouTube video player - ${candidate.video_id}`}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                className="w-full h-full rounded-lg border border-slate-200"
+              />
+            ) : (
+              <img
+                src={
+                  candidate.image_path ||
+                  `https://picsum.photos/seed/${candidate.video_id}_${candidate.frame_id}/640/360`
+                }
+                alt={`${candidate.video_id}_${candidate.frame_id}`}
+                className="w-full h-full object-cover"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).src =
+                    'https://placehold.co/640x360/0f172a/94a3b8?text=Keyframe+Image';
+                }}
+              />
+            )}
           </div>
 
           {/* Quick Metrics & Metadata Card */}

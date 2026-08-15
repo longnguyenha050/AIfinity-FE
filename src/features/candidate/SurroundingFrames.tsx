@@ -1,13 +1,20 @@
-import React, { useEffect, useState } from 'react';
-import { KeyframeNeighborsResponse } from '../../api/types';
-import { api } from '../../api/client';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { api } from '../../api/client';
+import { KeyframeNeighborsResponse } from '../../api/types';
+import { getYouTubeThumbnailUrl } from '../../utils/youtube';
 
 interface SurroundingFramesProps {
   videoId: string;
   frameId: number;
   onSelectFrame: (vid: string, fid: number) => void;
 }
+
+const formatTime = (seconds: number) => {
+  const minutes = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+};
 
 export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
   videoId,
@@ -16,17 +23,23 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
 }) => {
   const [data, setData] = useState<KeyframeNeighborsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [hasError, setHasError] = useState(false);
+  const currentFrameRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let isMounted = true;
     setIsLoading(true);
+    setHasError(false);
     api
       .getKeyframeNeighbors(videoId, frameId, 5, 5)
-      .then((res) => {
-        if (isMounted) setData(res);
+      .then((response) => {
+        if (isMounted) setData(response);
       })
       .catch(() => {
-        if (isMounted) setData(null);
+        if (isMounted) {
+          setData(null);
+          setHasError(true);
+        }
       })
       .finally(() => {
         if (isMounted) setIsLoading(false);
@@ -36,66 +49,120 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
     };
   }, [videoId, frameId]);
 
+  useEffect(() => {
+    currentFrameRef.current?.scrollIntoView?.({
+      behavior: 'smooth',
+      block: 'nearest',
+      inline: 'center',
+    });
+  }, [data, frameId]);
+
+  const currentFrameId = data?.current.frame_id ?? frameId;
+  const seenFrameIds = new Set([currentFrameId]);
+  const toNeighborFrames = (frames: KeyframeNeighborsResponse['before']) =>
+    frames
+      .filter((frame) => {
+        if (seenFrameIds.has(frame.frame_id)) return false;
+        seenFrameIds.add(frame.frame_id);
+        return true;
+      })
+      .map((frame) => ({
+        frameId: frame.frame_id,
+        timestamp: frame.timestamp ?? frame.frame_id / 25,
+        imagePath: frame.image_url,
+        thumbnailUrl: getYouTubeThumbnailUrl(frame.watch_url),
+        isCurrent: false,
+      }));
+  const beforeFrames = toNeighborFrames(data?.before ?? []);
+  const afterFrames = toNeighborFrames(data?.after ?? []);
   const allFrames = [
-    ...(data?.before.map(f => ({ frame_id: f.frame_id, timestamp: f.timestamp ?? f.frame_id / 25.0, image_path: f.image_url })) || []),
-    { frame_id: frameId, timestamp: data?.current.timestamp ?? frameId / 25.0, image_path: data?.current.image_url || `/data/mock/images/${videoId}_${frameId}.jpg` },
-    ...(data?.after.map(f => ({ frame_id: f.frame_id, timestamp: f.timestamp ?? f.frame_id / 25.0, image_path: f.image_url })) || []),
+    ...beforeFrames,
+    {
+      frameId: currentFrameId,
+      timestamp: data?.current.timestamp ?? currentFrameId / 25,
+      imagePath: data?.current.image_url,
+      thumbnailUrl: getYouTubeThumbnailUrl(data?.current.watch_url),
+      isCurrent: true,
+    },
+    ...afterFrames,
   ];
-
-  const prevFrameId = data?.before && data.before.length > 0
-    ? data.before[data.before.length - 1].frame_id
-    : Math.max(1, frameId - 1);
-
-  const nextFrameId = data?.after && data.after.length > 0
-    ? data.after[0].frame_id
-    : frameId + 1;
-
-  const hasPrev = Boolean(data?.before && data.before.length > 0);
-  const hasNext = Boolean(data?.after && data.after.length > 0);
+  const currentFrameIndex = allFrames.findIndex((frame) => frame.isCurrent);
+  const previousFrame = allFrames[currentFrameIndex - 1];
+  const nextFrame = allFrames[currentFrameIndex + 1];
 
   return (
-    <div className="bg-slate-50 border-t border-slate-200 p-3 space-y-2">
-      <div className="flex items-center justify-between text-xs text-slate-600 font-medium">
-        <span>Timeline neighbors ({videoId})</span>
-        {isLoading && <span className="text-slate-400 text-[11px]">Loading timeline...</span>}
+    <section className="space-y-2" aria-label={`Khung hình lân cận của ${videoId}`}>
+      <div className="flex min-h-5 items-center justify-between text-xs">
+        <span className="font-medium text-slate-700">Khung hình lân cận</span>
+        {isLoading && <span className="text-slate-400">Đang tải…</span>}
+        {hasError && <span className="text-rose-600">Không tải được dữ liệu</span>}
       </div>
 
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="flex items-center gap-2">
         <button
-          onClick={() => onSelectFrame(videoId, prevFrameId)}
-          disabled={data ? !hasPrev : frameId <= 1}
-          className="p-1.5 rounded bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 disabled:opacity-30 shrink-0"
-          title="Previous neighbor keyframe"
+          type="button"
+          onClick={() => previousFrame && onSelectFrame(videoId, previousFrame.frameId)}
+          disabled={!previousFrame}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-30"
+          aria-label="Khung hình trước"
+          title="Khung hình trước"
         >
-          <ChevronLeft className="w-4 h-4" />
+          <ChevronLeft className="h-4 w-4" />
         </button>
 
-        <div className="flex items-center gap-2 overflow-x-auto flex-1 py-1">
-          {allFrames.map((f) => {
-            const isCurrent = f.frame_id === frameId;
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1">
+          {allFrames.map((frame) => {
+            const isCurrent = frame.isCurrent;
             return (
               <button
-                key={f.frame_id}
-                onClick={() => onSelectFrame(videoId, f.frame_id)}
-                className={`group relative shrink-0 rounded border overflow-hidden transition-all text-left ${
+                key={frame.frameId}
+                ref={isCurrent ? currentFrameRef : undefined}
+                type="button"
+                onClick={() => onSelectFrame(videoId, frame.frameId)}
+                aria-current={isCurrent ? 'true' : undefined}
+                aria-label={`${isCurrent ? 'Khung hiện tại' : 'Khung'} ${frame.frameId}, ${formatTime(frame.timestamp)}`}
+                className={`relative aspect-video shrink-0 overflow-hidden rounded-lg border text-left transition-all ${
                   isCurrent
-                    ? 'border-2 border-blue-600 ring-2 ring-blue-600/20 font-bold'
-                    : 'border-slate-200 hover:border-slate-300 bg-white'
+                    ? 'w-32 border-2 border-blue-600 bg-blue-50 ring-2 ring-blue-600/20'
+                    : 'w-28 border-slate-200 bg-slate-50 hover:border-slate-400'
                 }`}
               >
-                <div className="w-24 aspect-video bg-slate-200 relative overflow-hidden">
+                <div className="absolute inset-0 flex items-center justify-center px-2 text-center">
+                  <span className="font-mono text-[11px] font-semibold text-slate-700">
+                    Khung {frame.frameId}
+                  </span>
+                </div>
+                {frame.thumbnailUrl && (
                   <img
-                    src={f.image_path || `/data/mock/images/${videoId}_${f.frame_id}.jpg`}
-                    alt={`Frame ${f.frame_id}`}
-                    className="w-full h-full object-cover"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).src =
-                        'https://images.unsplash.com/photo-1579546929518-9e396f3cc809?w=200&q=80';
+                    src={frame.thumbnailUrl}
+                    alt=""
+                    className="absolute inset-0 h-full w-full object-cover"
+                    aria-hidden="true"
+                  />
+                )}
+                {frame.imagePath && (
+                  <img
+                    src={frame.imagePath}
+                    alt=""
+                    className="relative h-full w-full object-cover"
+                    loading="lazy"
+                    decoding="async"
+                    onError={(event) => {
+                      if (frame.thumbnailUrl && event.currentTarget.src !== frame.thumbnailUrl) {
+                        event.currentTarget.src = frame.thumbnailUrl;
+                      } else {
+                        event.currentTarget.classList.add('hidden');
+                      }
                     }}
                   />
-                  <div className="absolute bottom-0 inset-x-0 bg-slate-900/70 text-white text-[10px] px-1 py-0.2 font-mono text-center">
-                    {f.frame_id}
-                  </div>
+                )}
+                <div className="absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-1 bg-gradient-to-t from-slate-950/85 to-transparent px-1.5 pb-1 pt-4 text-white">
+                  <span className="font-mono text-[10px]">{formatTime(frame.timestamp)}</span>
+                  {isCurrent && (
+                    <span className="rounded bg-blue-600 px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wide">
+                      Đang chọn
+                    </span>
+                  )}
                 </div>
               </button>
             );
@@ -103,14 +170,16 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
         </div>
 
         <button
-          onClick={() => onSelectFrame(videoId, nextFrameId)}
-          disabled={data ? !hasNext : false}
-          className="p-1.5 rounded bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 disabled:opacity-30 shrink-0"
-          title="Next neighbor keyframe"
+          type="button"
+          onClick={() => nextFrame && onSelectFrame(videoId, nextFrame.frameId)}
+          disabled={!nextFrame}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-30"
+          aria-label="Khung hình sau"
+          title="Khung hình sau"
         >
-          <ChevronRight className="w-4 h-4" />
+          <ChevronRight className="h-4 w-4" />
         </button>
       </div>
-    </div>
+    </section>
   );
 };

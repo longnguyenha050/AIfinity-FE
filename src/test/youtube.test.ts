@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getYouTubeVideoId } from '../utils/youtube';
+import { getYouTubeThumbnailUrl, getYouTubeVideoId } from '../utils/youtube';
 
 describe('getYouTubeVideoId', () => {
   it('parses standard watch URL', () => {
@@ -19,5 +19,12 @@ describe('getYouTubeVideoId', () => {
     expect(getYouTubeVideoId('')).toBeNull();
     expect(getYouTubeVideoId('https://example.com/watch?v=123')).toBeNull();
     expect(getYouTubeVideoId('not a url')).toBeNull();
+  });
+
+  it('builds a 16:9 thumbnail URL', () => {
+    expect(getYouTubeThumbnailUrl('https://youtube.com/watch?v=abc123')).toBe(
+      'https://i.ytimg.com/vi/abc123/mqdefault.jpg'
+    );
+    expect(getYouTubeThumbnailUrl('invalid')).toBeNull();
   });
 });

@@ -274,6 +274,7 @@ export default function App() {
           video_id: vid,
           frame_id: fid,
           timestamp: detail.timestamp,
+          image_path: detail.image_url,
           source: 'visual',
           score: 0,
           final_score: undefined,

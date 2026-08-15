@@ -11,6 +11,9 @@ import {
 
 const BASE_URL = "/api/v1";
 
+export const getKeyframeImageUrl = (videoId: string, frameId: number) =>
+  `${BASE_URL}/keyframes/${encodeURIComponent(videoId)}/${frameId}/image`;
+
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const url = `${BASE_URL}${endpoint}`;
   const headers = {

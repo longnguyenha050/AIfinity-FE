@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { ResultsGrid } from './ResultsGrid';
 import { Candidate } from '../../api/types';
@@ -15,6 +15,7 @@ describe('ResultsGrid Component', () => {
       score: 0.92,
       final_score: 0.92,
       rank: 1,
+      metadata: { watch_url: 'https://youtube.com/watch?v=abc123' },
     },
   ];
 
@@ -23,7 +24,7 @@ describe('ResultsGrid Component', () => {
     render(
       <ResultsGrid
         candidates={mockCandidates}
-        selectedCandidate={null}
+        selectedCandidate={mockCandidates[0]}
         onSelectCandidate={onSelectCandidate}
         onAcceptCandidate={vi.fn()}
         onRejectCandidate={vi.fn()}
@@ -33,5 +34,14 @@ describe('ResultsGrid Component', () => {
     );
 
     expect(screen.getByText('L01_V001')).toBeInTheDocument();
+    expect(screen.getByText('92.0%')).toBeInTheDocument();
+    expect(screen.getByText('Đang tải frame…')).toBeInTheDocument();
+    const image = screen.getByRole('img');
+    expect(image).toHaveAttribute(
+      'src',
+      '/api/v1/keyframes/L01_V001/100/image'
+    );
+    fireEvent.error(image);
+    expect(screen.getByText('Không tải được frame')).toBeInTheDocument();
   });
 });

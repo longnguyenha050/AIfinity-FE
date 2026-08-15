@@ -32,3 +32,8 @@ export function getYouTubeVideoId(urlStr?: string | null): string | null {
 
   return null;
 }
+
+export function getYouTubeThumbnailUrl(urlStr?: string | null): string | null {
+  const videoId = getYouTubeVideoId(urlStr);
+  return videoId ? `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/mqdefault.jpg` : null;
+}

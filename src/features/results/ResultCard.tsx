@@ -1,0 +1,239 @@
+import React, { memo, useEffect, useState } from 'react';
+import { Check, ImageOff, LoaderCircle, X } from 'lucide-react';
+import { getKeyframeImageUrl } from '../../api/client';
+import { Candidate } from '../../api/types';
+
+interface ResultCardProps {
+  candidate: Candidate;
+  isSelected: boolean;
+  onSelect: (cand: Candidate) => void;
+  onAcceptCandidate?: (cand: Candidate) => void;
+  onRejectCandidate?: (cand: Candidate) => void;
+  status?: 'accepted' | 'rejected' | 'none';
+  isDebugMode?: boolean;
+}
+
+const formatTime = (seconds?: number | null) => {
+  if (seconds == null) return '--:--';
+  const minutes = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+};
+
+function getSourceBadgeLabel(cand: Candidate): string {
+  const backend = cand.metadata?.retrieval_backend;
+  if (backend === 'qdrant_siglip2') return 'Visual · SigLIP';
+  if (backend === 'qdrant_caption') return 'Caption · Qwen';
+  if (backend === 'hybrid_caption') return 'Caption · Hybrid';
+  if (backend === 'es_caption') return 'ES · Caption';
+  if (backend === 'es_ocr') return 'ES · OCR';
+  if (backend === 'es_object') return 'ES · Object';
+  if (cand.source === 'visual') return 'Visual · SigLIP';
+  if (cand.source === 'caption') return 'Caption';
+  if (cand.source === 'ocr') return 'OCR';
+  if (cand.source === 'object') return 'Object';
+  return String(cand.source || 'visual');
+}
+
+function getStatusBadge(cand: Candidate): { label: string; className: string; title?: string } {
+  const isFallback = cand.metadata?.is_fallback;
+  const embeddingMode = cand.metadata?.embedding_mode;
+
+  if (isFallback) {
+    return {
+      label: 'Fallback',
+      className: 'bg-amber-50 text-amber-700 border-amber-200',
+      title: 'Kết quả fallback từ mock engine',
+    };
+  }
+
+  if (embeddingMode === 'fake') {
+    return {
+      label: 'Fake embed',
+      className: 'bg-yellow-50 text-yellow-800 border-yellow-300',
+      title: 'Fake embedding - không dùng để đánh giá semantic relevance',
+    };
+  }
+
+  return {
+    label: 'Live',
+    className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    title: 'Dữ liệu truy vấn trực tiếp từ database thật',
+  };
+}
+
+export const ResultCard: React.FC<ResultCardProps> = memo(({
+  candidate,
+  isSelected,
+  onSelect,
+  onAcceptCandidate,
+  onRejectCandidate,
+  status = 'none',
+  isDebugMode = false,
+}) => {
+  const [imageState, setImageState] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const hasLlmScore = candidate.llm_score != null;
+  const hasRrfScore = candidate.fused_score != null;
+  const rerankScore = hasLlmScore ? candidate.final_score : undefined;
+  const primaryScore = rerankScore ?? candidate.rrf_normalized_score ?? candidate.score;
+  const primaryScoreLabel = rerankScore != null ? 'Final score' : hasRrfScore ? 'Fusion score' : 'Score';
+  const exactImageUrl =
+    candidate.thumbnail_url ||
+    (candidate.image_path?.startsWith('http://') || candidate.image_path?.startsWith('https://')
+      ? candidate.image_path
+      : getKeyframeImageUrl(
+          candidate.video_id,
+          candidate.frame_id,
+          candidate.metadata?.keyframe_index
+        ));
+  const isPriority = candidate.rank <= 4;
+  const statusBadge = getStatusBadge(candidate);
+  const sourceLabel = getSourceBadgeLabel(candidate);
+
+  useEffect(() => {
+    setImageState('loading');
+  }, [exactImageUrl]);
+
+  return (
+    <article
+      onClick={() => onSelect(candidate)}
+      className={`group relative cursor-pointer overflow-hidden rounded-xl border bg-white transition-all duration-200 [content-visibility:auto] ${
+        isSelected
+          ? 'border-blue-600 ring-2 ring-blue-600 ring-offset-1 shadow-md'
+          : status === 'accepted'
+            ? 'border-emerald-500 bg-emerald-50/20'
+            : status === 'rejected'
+              ? 'border-red-300 opacity-60'
+              : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'
+      }`}
+    >
+      <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
+        {onAcceptCandidate && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onAcceptCandidate(candidate);
+            }}
+            className={`rounded p-1 shadow-sm transition-colors ${
+              status === 'accepted'
+                ? 'bg-emerald-600 text-white'
+                : 'bg-white/90 text-slate-700 hover:bg-emerald-50 hover:text-emerald-700'
+            }`}
+            title="Đồng ý candidate này"
+          >
+            <Check className="h-3.5 w-3.5" />
+          </button>
+        )}
+        {onRejectCandidate && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRejectCandidate(candidate);
+            }}
+            className={`rounded p-1 shadow-sm transition-colors ${
+              status === 'rejected'
+                ? 'bg-red-600 text-white'
+                : 'bg-white/90 text-slate-700 hover:bg-red-50 hover:text-red-700'
+            }`}
+            title="Loại bỏ candidate này"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+
+      <div className="relative aspect-video overflow-hidden bg-slate-100">
+        {imageState === 'loading' && (
+          <div className="absolute inset-0 flex items-center justify-center text-slate-400">
+            <LoaderCircle className="h-5 w-5 animate-spin" />
+            <span className="sr-only">Đang tải frame…</span>
+          </div>
+        )}
+
+        {imageState === 'error' && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-slate-400">
+            <ImageOff className="h-5 w-5" />
+            <span className="text-[10px]">Không tải được frame</span>
+          </div>
+        )}
+
+        {imageState !== 'error' && (
+          <img
+            src={exactImageUrl}
+            alt={`Khung ${candidate.frame_id} của ${candidate.video_id}`}
+            loading={isPriority ? 'eager' : 'lazy'}
+            decoding="async"
+            className={`h-full w-full object-cover transition-transform duration-200 group-hover:scale-105 ${
+              imageState === 'loaded' ? 'opacity-100' : 'opacity-0'
+            }`}
+            onLoad={() => setImageState('loaded')}
+            onError={() => setImageState('error')}
+          />
+        )}
+
+        <div className="absolute inset-x-0 bottom-0 flex items-end justify-between bg-gradient-to-t from-slate-950/75 via-slate-950/10 to-transparent px-2.5 pb-2 pt-8">
+          <span
+            className={`rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wide shadow-sm ${statusBadge.className}`}
+            title={statusBadge.title}
+          >
+            {statusBadge.label}
+          </span>
+          <span className="rounded-md bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+            #{candidate.rank}
+          </span>
+        </div>
+      </div>
+
+      <div className="space-y-3 p-3 text-xs">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="truncate font-mono text-xs font-semibold text-slate-900">{candidate.video_id}</p>
+            <p className="mt-0.5 font-mono text-[10px] text-slate-500">
+              Frame {candidate.frame_id} <span className="px-1 text-slate-300">•</span> {formatTime(candidate.timestamp)}
+            </p>
+          </div>
+          <span className="shrink-0 text-right">
+            <span className="block text-[9px] font-medium uppercase tracking-wide text-slate-400">{primaryScoreLabel}</span>
+            <span className="font-mono text-lg font-bold leading-5 text-slate-900">
+              {(primaryScore * 100).toFixed(0)}%
+            </span>
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px]">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-slate-500">
+            {hasRrfScore && (
+              <span title="Raw Reciprocal Rank Fusion score">
+                RRF <span className="font-mono font-medium text-slate-700">{candidate.fused_score?.toFixed(4)}</span>
+              </span>
+            )}
+            {rerankScore != null && (
+              <span title="Final score after LLM text reranking">
+                LLM <span className="font-mono font-medium text-slate-700">{(candidate.llm_score! * 100).toFixed(0)}%</span>
+              </span>
+            )}
+            {!hasRrfScore && rerankScore == null && <span>Backend rank</span>}
+          </div>
+          <span
+            className="max-w-[48%] truncate rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-medium text-slate-600"
+            title={sourceLabel}
+          >
+            {sourceLabel}
+          </span>
+        </div>
+
+        {isDebugMode && candidate.source_ranks && (
+          <div className="flex flex-wrap gap-1 border-t border-slate-100 pt-1 font-mono text-[10px] text-slate-500">
+            {Object.entries(candidate.source_ranks).map(([source, rank]) => (
+              <span key={source} className="rounded border border-slate-200 bg-slate-100 px-1">
+                {source}: #{rank}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+});

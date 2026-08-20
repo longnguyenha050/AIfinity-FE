@@ -26,7 +26,14 @@ import { EmptyState } from './components/EmptyState';
 import { Button } from './components/Button';
 import { Search } from 'lucide-react';
 
+import { Sidebar, PageType } from './components/Sidebar';
+import { InspectionPage } from './features/inspection/InspectionPage';
+import { HistoryPage } from './features/history/HistoryPage';
+
 export default function App() {
+  const [activePage, setActivePage] = useState<PageType>('query');
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+
   const [query, setQuery] = useState('Người đàn ông mặc áo đỏ đang đạp xe');
   const [taskType, setTaskType] = useState<TaskType | 'auto'>('auto');
   const [mode, setMode] = useState<'auto' | 'review'>('auto');
@@ -341,40 +348,53 @@ export default function App() {
   }, [candidates, selectedEngineFilter, hideDuplicates, sortBy]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans">
-      {/* Header */}
-      <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between sticky top-0 z-40">
-        <div className="flex items-center gap-3">
-          <h1 className="font-semibold text-base text-slate-900 tracking-tight flex items-center gap-2">
-            <span>AIC 2026</span>
-            <span className="text-slate-300 font-normal">·</span>
-            <span className="text-slate-600 font-normal text-sm">Video Retrieval</span>
-          </h1>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 text-xs text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full font-medium">
-            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-            <span>Backend connected</span>
+    <div className="min-h-screen flex bg-slate-50 text-slate-900 font-sans">
+      <Sidebar 
+        activePage={activePage} 
+        onChangePage={setActivePage} 
+        isCollapsed={isSidebarCollapsed} 
+        onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)} 
+      />
+      
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Header */}
+        <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between sticky top-0 z-40">
+          <div className="flex items-center gap-3">
+            <h1 className="font-semibold text-base text-slate-900 tracking-tight flex items-center gap-2">
+              <span>AIC 2026</span>
+              <span className="text-slate-300 font-normal">·</span>
+              <span className="text-slate-600 font-normal text-sm">
+                {activePage === 'query' ? 'Video Retrieval' : activePage === 'inspection' ? 'Kiểm tra kết quả' : 'Lịch sử'}
+              </span>
+            </h1>
           </div>
 
-          <Button onClick={() => setIsSubmissionOpen(!isSubmissionOpen)} variant="secondary" size="sm">
-            Submission{' '}
-            {submissionList.length > 0 && (
-              <span className="ml-1 bg-blue-100 text-blue-700 font-semibold px-1.5 py-0.2 rounded-full text-xs">
-                {submissionList.length}
-              </span>
-            )}
-          </Button>
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5 text-xs text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full font-medium">
+              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+              <span>Backend connected</span>
+            </div>
 
-          <Button onClick={() => setIsDebugOpen(!isDebugOpen)} variant="ghost" size="sm">
-            Debug Drawer (D)
-          </Button>
-        </div>
-      </header>
+            <Button onClick={() => setIsSubmissionOpen(!isSubmissionOpen)} variant="secondary" size="sm">
+              Submission{' '}
+              {submissionList.length > 0 && (
+                <span className="ml-1 bg-blue-100 text-blue-700 font-semibold px-1.5 py-0.2 rounded-full text-xs">
+                  {submissionList.length}
+                </span>
+              )}
+            </Button>
 
-      {/* Main Container Layout */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-6 space-y-6">
+            <Button onClick={() => setIsDebugOpen(!isDebugOpen)} variant="ghost" size="sm">
+              Debug Drawer (D)
+            </Button>
+          </div>
+        </header>
+
+        {/* Main Container Layout */}
+        <main className="flex-1 overflow-auto">
+          <div className="max-w-7xl w-full mx-auto p-6 space-y-6">
+            {activePage === 'query' && (
+              <>
         {/* Search & Query Bar Section */}
         <QueryBar
           query={query}
@@ -484,8 +504,13 @@ export default function App() {
             isSubmitted={acceptedCandidateIds.includes(selectedCandidate.candidate_id)}
           />
         )}
-      </main>
+              </>
+            )}
 
+            {activePage === 'inspection' && <InspectionPage />}
+            {activePage === 'history' && <HistoryPage />}
+          </div>
+        </main>
       {/* Slide-over Submission Drawer */}
       <SubmissionTray
         isOpen={isSubmissionOpen}
@@ -507,6 +532,7 @@ export default function App() {
         onClose={() => setIsDebugOpen(false)}
         traceData={traceData || null}
       />
+      </div>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import {
   QueryStateRecord,
   QueryTraceResponse,
   WorkflowResult,
+  InspectionMergeResponse,
 } from "./types";
 
 const BASE_URL = "/api/v1";
@@ -93,4 +94,27 @@ export const api = {
     request<KeyframeNeighborsResponse>(
       `/keyframes/${videoId}/${frameId}/neighbors?before=${before}&after=${after}`
     ),
+  
+  // Inspection APIs
+  uploadAndMergeCSVs: async (files: File[]): Promise<InspectionMergeResponse> => {
+    const formData = new FormData();
+    files.forEach(file => formData.append("files", file));
+    const response = await fetch(`${BASE_URL}/inspection/merge`, { method: "POST", body: formData });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({ detail: "Unknown error" }));
+      throw new Error(errorData.detail || `Request failed with status ${response.status}`);
+    }
+    return response.json();
+  },
+
+  uploadDirectCSV: async (file: File): Promise<InspectionMergeResponse> => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const response = await fetch(`${BASE_URL}/inspection/parse`, { method: "POST", body: formData });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({ detail: "Unknown error" }));
+      throw new Error(errorData.detail || `Request failed with status ${response.status}`);
+    }
+    return response.json();
+  }
 };

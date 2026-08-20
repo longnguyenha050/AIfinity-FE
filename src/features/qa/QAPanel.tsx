@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { QAResult } from '../../api/types';
 import { Panel } from '../../components/Panel';
 import { Button } from '../../components/Button';
@@ -19,7 +19,9 @@ export const QAPanel: React.FC<QAPanelProps> = ({
   onAcceptCandidate,
 }) => {
   const [answer, setAnswer] = useState(qaResult.answer);
-  const [confidence, setConfidence] = useState(qaResult.confidence);
+  useEffect(() => {
+    setAnswer(qaResult.answer);
+  }, [qaResult.answer, qaResult.query_id]);
 
   return (
     <Panel
@@ -27,7 +29,9 @@ export const QAPanel: React.FC<QAPanelProps> = ({
         <div className="flex items-center gap-2">
           <HelpCircle className="w-4 h-4 text-blue-600" />
           <span className="font-semibold text-slate-900">QA Answer Solver</span>
-          <Badge variant="blue">Visual QA</Badge>
+          <Badge variant={qaResult.evidence_mode === 'visual' ? 'blue' : 'amber'}>
+            {qaResult.evidence_mode === 'visual' ? 'Visual QA' : 'Text-only QA'}
+          </Badge>
         </div>
       }
       action={
@@ -38,6 +42,7 @@ export const QAPanel: React.FC<QAPanelProps> = ({
           }}
           variant="secondary"
           size="sm"
+          disabled={!answer.trim() || answer.trim().toUpperCase() === 'UNKNOWN'}
         >
           <CheckCircle2 className="w-4 h-4 mr-1 text-emerald-600" /> Accept Answer & Evidence
         </Button>
@@ -45,7 +50,7 @@ export const QAPanel: React.FC<QAPanelProps> = ({
     >
       <div className="space-y-4 text-xs text-slate-700">
         <div>
-          <label className="text-slate-500 block mb-1 font-medium">Question</label>
+          <div className="text-slate-500 block mb-1 font-medium">Question</div>
           <div className="bg-slate-50 p-2.5 rounded border border-slate-200 text-slate-900 font-medium">
             {question}
           </div>
@@ -53,26 +58,23 @@ export const QAPanel: React.FC<QAPanelProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="text-slate-500 block mb-1 font-medium">Short Answer</label>
+            <label htmlFor="qa-short-answer" className="text-slate-500 block mb-1 font-medium">Short Answer</label>
             <input
+              id="qa-short-answer"
+              name="qa-short-answer"
               type="text"
+              autoComplete="off"
               value={answer}
               onChange={(e) => setAnswer(e.target.value)}
-              className="w-full bg-white border border-slate-200 rounded px-3 py-1.5 text-sm font-semibold text-slate-900 focus:border-blue-600 outline-none"
+              className="w-full bg-white border border-slate-200 rounded px-3 py-1.5 text-sm font-semibold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30"
             />
           </div>
 
           <div>
-            <label className="text-slate-500 block mb-1 font-medium">Confidence Score</label>
-            <input
-              type="number"
-              step="0.05"
-              min="0"
-              max="1"
-              value={confidence}
-              onChange={(e) => setConfidence(parseFloat(e.target.value))}
-              className="w-full bg-white border border-slate-200 rounded px-3 py-1.5 text-sm font-mono text-slate-900 focus:border-blue-600 outline-none"
-            />
+            <div className="text-slate-500 block mb-1 font-medium">Confidence Score</div>
+            <div className="w-full rounded border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-sm text-slate-900">
+              {qaResult.confidence.toFixed(2)}
+            </div>
           </div>
         </div>
       </div>

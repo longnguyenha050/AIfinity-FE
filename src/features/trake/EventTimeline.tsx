@@ -31,10 +31,10 @@ export const EventTimeline: React.FC<EventTimelineProps> = ({
           const isCurrent = idx === activeIndex;
           const candidate = candidates.find((c) => c.frame_id === frameId);
           return (
-            <React.Fragment key={frameId}>
+            <React.Fragment key={`${frameId}-${idx}`}>
               <button
                 onClick={() => onSelectEvent?.(idx)}
-                className={`flex-shrink-0 flex items-center gap-2 p-2 rounded-md border text-left transition-all ${
+                className={`flex-shrink-0 flex items-center gap-2 p-2 rounded-md border text-left transition-[border-color,background-color,color] ${
                   isCurrent
                     ? 'bg-blue-50 border-blue-600 text-blue-900 ring-1 ring-blue-500/30'
                     : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
@@ -46,7 +46,9 @@ export const EventTimeline: React.FC<EventTimelineProps> = ({
                 <div className="text-xs font-mono">
                   <div className="font-semibold">Frame #{frameId}</div>
                   <div className="text-[10px] text-slate-500">
-                    {candidate?.timestamp != null ? `${candidate.timestamp.toFixed(1)}s` : 'Sequence'}
+                    {candidate?.metadata?.timestamp_available !== false && candidate?.timestamp != null
+                      ? `${candidate.timestamp.toFixed(1)}s`
+                      : 'Không có timestamp'}
                   </div>
                 </div>
               </button>

@@ -47,11 +47,13 @@ export const ResultToolbar: React.FC<ResultToolbarProps> = ({
         {/* Sort selector */}
         <div className="flex items-center gap-1.5">
           <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
-          <span className="font-medium text-slate-500">Sort by:</span>
+          <label htmlFor="result-sort" className="font-medium text-slate-500">Sort by:</label>
           <select
+            id="result-sort"
+            name="result-sort"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as any)}
-            className="bg-slate-50 border border-slate-200 text-slate-900 rounded px-2 py-1 outline-none font-medium focus:border-blue-600"
+            className="bg-slate-50 border border-slate-200 text-slate-900 rounded px-2 py-1 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30"
           >
             <option value="final_score">Final ranking</option>
             <option value="llm_score">LLM score</option>
@@ -62,11 +64,13 @@ export const ResultToolbar: React.FC<ResultToolbarProps> = ({
 
         {/* Source Engine filter */}
         <div className="flex items-center gap-1.5">
-          <span className="font-medium text-slate-500">Engine:</span>
+          <label htmlFor="engine-filter" className="font-medium text-slate-500">Engine:</label>
           <select
+            id="engine-filter"
+            name="engine-filter"
             value={currentEngine}
             onChange={(e) => handleEngineChange(e.target.value)}
-            className="bg-slate-50 border border-slate-200 text-slate-900 rounded px-2 py-1 outline-none font-medium focus:border-blue-600 capitalize"
+            className="bg-slate-50 border border-slate-200 text-slate-900 rounded px-2 py-1 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30 capitalize"
           >
             <option value="all">All Engines</option>
             <option value="visual">Visual</option>

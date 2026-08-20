@@ -1,6 +1,6 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import { Check, ImageOff, LoaderCircle, X } from 'lucide-react';
-import { getKeyframeImageUrl } from '../../api/client';
+import { getKeyframeImageUrl, withFreshKeyframeImageUrl } from '../../api/client';
 import { Candidate } from '../../api/types';
 
 interface ResultCardProps {
@@ -72,12 +72,13 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
   isDebugMode = false,
 }) => {
   const [imageState, setImageState] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const imageRef = useRef<HTMLImageElement>(null);
   const hasLlmScore = candidate.llm_score != null;
   const hasRrfScore = candidate.fused_score != null;
   const rerankScore = hasLlmScore ? candidate.final_score : undefined;
   const primaryScore = rerankScore ?? candidate.rrf_normalized_score ?? candidate.score;
   const primaryScoreLabel = rerankScore != null ? 'Final score' : hasRrfScore ? 'Fusion score' : 'Score';
-  const exactImageUrl =
+  const exactImageUrl = withFreshKeyframeImageUrl(
     candidate.thumbnail_url ||
     (candidate.image_path?.startsWith('http://') || candidate.image_path?.startsWith('https://')
       ? candidate.image_path
@@ -85,19 +86,37 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
           candidate.video_id,
           candidate.frame_id,
           candidate.metadata?.keyframe_index
-        ));
+        ))
+  );
   const isPriority = candidate.rank <= 4;
   const statusBadge = getStatusBadge(candidate);
   const sourceLabel = getSourceBadgeLabel(candidate);
 
   useEffect(() => {
     setImageState('loading');
+    // Cached images can finish before React receives the native load event.
+    // Read the DOM state after rendering so the thumbnail never remains hidden
+    // behind the loading skeleton in that case.
+    const image = imageRef.current;
+    if (image?.complete) {
+      setImageState(image.naturalWidth > 0 ? 'loaded' : 'error');
+    }
   }, [exactImageUrl]);
 
   return (
     <article
       onClick={() => onSelect(candidate)}
-      className={`group relative cursor-pointer overflow-hidden rounded-xl border bg-white transition-all duration-200 [content-visibility:auto] ${
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onSelect(candidate);
+        }
+      }}
+      tabIndex={0}
+      role="button"
+      aria-label={`Mở chi tiết ${candidate.video_id}, frame ${candidate.frame_id}`}
+      className={`group relative cursor-pointer overflow-hidden rounded-xl border bg-white transition-[border-color,box-shadow,opacity] duration-200 [content-visibility:auto] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
         isSelected
           ? 'border-blue-600 ring-2 ring-blue-600 ring-offset-1 shadow-md'
           : status === 'accepted'
@@ -121,6 +140,7 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
                 : 'bg-white/90 text-slate-700 hover:bg-emerald-50 hover:text-emerald-700'
             }`}
             title="Đồng ý candidate này"
+            aria-label={`Đồng ý ${candidate.video_id}, frame ${candidate.frame_id}`}
           >
             <Check className="h-3.5 w-3.5" />
           </button>
@@ -138,6 +158,7 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
                 : 'bg-white/90 text-slate-700 hover:bg-red-50 hover:text-red-700'
             }`}
             title="Loại bỏ candidate này"
+            aria-label={`Loại bỏ ${candidate.video_id}, frame ${candidate.frame_id}`}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -161,7 +182,10 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
 
         {imageState !== 'error' && (
           <img
+            ref={imageRef}
             src={exactImageUrl}
+            width={480}
+            height={270}
             alt={`Khung ${candidate.frame_id} của ${candidate.video_id}`}
             loading={isPriority ? 'eager' : 'lazy'}
             decoding="async"

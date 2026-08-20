@@ -17,7 +17,7 @@ describe('TrakePanel Component', () => {
         result={mockResult}
         candidates={[]}
         onSelectCandidate={vi.fn()}
-        onAddCandidateToSubmission={vi.fn()}
+        onAddSequenceToSubmission={vi.fn()}
       />
     );
 

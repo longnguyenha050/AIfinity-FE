@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Copy, Image as ImageIcon, Tv, X } from 'lucide-react';
-import { getKeyframeImageUrl } from '../../api/client';
+import { getKeyframeImageUrl, withFreshKeyframeImageUrl } from '../../api/client';
 import { Candidate, CaptionExtract, ObjectExtract, OCRExtract } from '../../api/types';
 import { Button } from '../../components/Button';
 import { Panel } from '../../components/Panel';
@@ -13,7 +13,7 @@ interface CandidatePanelProps {
   candidate: Candidate;
   onClose: () => void;
   onSelectFrame: (vid: string, fid: number) => void;
-  onAddToSubmission: (cand: Candidate) => void;
+  onAddToSubmission?: (cand: Candidate) => void;
   isSubmitted: boolean;
 }
 
@@ -40,6 +40,8 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
   const [previewMode, setPreviewMode] = useState<'frame' | 'youtube'>('frame');
   const [copiedOcr, setCopiedOcr] = useState(false);
   const finalScore = candidate.final_score ?? candidate.fused_score ?? candidate.score;
+  const scoreAvailable = candidate.metadata?.score_available !== false;
+  const timestampAvailable = candidate.metadata?.timestamp_available !== false;
   const watchUrl =
     typeof candidate.metadata?.watch_url === 'string'
       ? candidate.metadata.watch_url
@@ -131,25 +133,27 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
           </span>
           <span className="hidden text-slate-300 sm:inline">·</span>
           <span className="truncate font-mono text-[11px] font-normal text-slate-500 sm:text-xs">
-            Khung {candidate.frame_id} · {formatTime(candidate.timestamp)}
+            Khung {candidate.frame_id}{timestampAvailable ? ` · ${formatTime(candidate.timestamp)}` : ''}
           </span>
         </div>
       }
       action={
         <div className="flex items-center gap-1 sm:gap-2">
-          <Button
-            size="sm"
-            variant={isSubmitted ? 'secondary' : 'primary'}
-            disabled={isSubmitted}
-            onClick={() => onAddToSubmission(candidate)}
-            className="h-11 sm:h-8"
-          >
-            <Check className="h-3.5 w-3.5" />
-            <span className="sm:hidden">{isSubmitted ? 'Đã thêm' : 'Thêm'}</span>
-            <span className="hidden sm:inline">
-              {isSubmitted ? 'Đã thêm vào nộp bài' : 'Thêm vào nộp bài'}
-            </span>
-          </Button>
+          {onAddToSubmission ? (
+            <Button
+              size="sm"
+              variant={isSubmitted ? 'secondary' : 'primary'}
+              disabled={isSubmitted}
+              onClick={() => onAddToSubmission(candidate)}
+              className="h-11 sm:h-8"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span className="sm:hidden">{isSubmitted ? 'Đã thêm' : 'Thêm'}</span>
+              <span className="hidden sm:inline">
+                {isSubmitted ? 'Đã thêm vào nộp bài' : 'Thêm vào nộp bài'}
+              </span>
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="ghost"
@@ -177,16 +181,18 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
               <div className="relative h-full w-full">
                 <img
                   src={
-                    candidate.thumbnail_url ||
+                    withFreshKeyframeImageUrl(candidate.thumbnail_url ||
                     (candidate.image_path?.startsWith('http://') || candidate.image_path?.startsWith('https://')
                       ? candidate.image_path
                       : getKeyframeImageUrl(
                           candidate.video_id,
                           candidate.frame_id,
                           candidate.metadata?.keyframe_index
-                        ))
+                        )))
                   }
                   alt={`Khung ${candidate.frame_id} của ${candidate.video_id}`}
+                  width={960}
+                  height={540}
                   className="h-full w-full object-contain"
                   onError={(e) => {
                     // Browser normalizes `img.src` to an absolute URL. Compare
@@ -244,7 +250,7 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
             <div className="flex items-end justify-between border-b border-slate-100 pb-3">
               <span className="text-xs font-medium text-slate-500">Điểm tổng</span>
               <span className="font-mono text-2xl font-bold text-blue-600">
-                {(finalScore * 100).toFixed(1)}%
+                {scoreAvailable ? `${(finalScore * 100).toFixed(1)}%` : '—'}
               </span>
             </div>
             <dl className="grid grid-cols-2 gap-3 pt-3 text-xs">
@@ -272,6 +278,7 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
           <SurroundingFrames
             videoId={candidate.video_id}
             frameId={candidate.frame_id}
+            keyframeIndex={candidate.metadata?.keyframe_index}
             onSelectFrame={onSelectFrame}
           />
         </div>
@@ -430,7 +437,7 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
                     <span className="text-slate-400">frame_id:</span> {candidate.frame_id}
                   </div>
                   <div>
-                    <span className="text-slate-400">timestamp:</span> {candidate.timestamp}s
+                    <span className="text-slate-400">timestamp:</span> {timestampAvailable ? `${candidate.timestamp}s` : '—'}
                   </div>
                   <div>
                     <span className="text-slate-400">retrieval_backend:</span>{' '}

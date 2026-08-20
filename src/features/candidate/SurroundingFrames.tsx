@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, withFreshKeyframeImageUrl } from '../../api/client';
 import { KeyframeNeighborsResponse } from '../../api/types';
 import { getYouTubeThumbnailUrl } from '../../utils/youtube';
 
 interface SurroundingFramesProps {
   videoId: string;
   frameId: number;
+  keyframeIndex?: number | null;
   onSelectFrame: (vid: string, fid: number) => void;
 }
 
@@ -19,6 +20,7 @@ const formatTime = (seconds: number) => {
 export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
   videoId,
   frameId,
+  keyframeIndex,
   onSelectFrame,
 }) => {
   const [data, setData] = useState<KeyframeNeighborsResponse | null>(null);
@@ -31,7 +33,7 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
     setIsLoading(true);
     setHasError(false);
     api
-      .getKeyframeNeighbors(videoId, frameId, 5, 5)
+      .getKeyframeNeighbors(videoId, frameId, 5, 5, keyframeIndex)
       .then((response) => {
         if (isMounted) setData(response);
       })
@@ -47,7 +49,7 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [videoId, frameId]);
+  }, [videoId, frameId, keyframeIndex]);
 
   useEffect(() => {
     currentFrameRef.current?.scrollIntoView?.({
@@ -69,7 +71,7 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
       .map((frame) => ({
         frameId: frame.frame_id,
         timestamp: frame.timestamp ?? frame.frame_id / 25,
-        imagePath: frame.image_url,
+        imagePath: withFreshKeyframeImageUrl(frame.image_url),
         thumbnailUrl: getYouTubeThumbnailUrl(frame.watch_url),
         isCurrent: false,
       }));
@@ -80,7 +82,9 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
     {
       frameId: currentFrameId,
       timestamp: data?.current.timestamp ?? currentFrameId / 25,
-      imagePath: data?.current.image_url,
+      imagePath: data?.current.image_url
+        ? withFreshKeyframeImageUrl(data.current.image_url)
+        : undefined,
       thumbnailUrl: getYouTubeThumbnailUrl(data?.current.watch_url),
       isCurrent: true,
     },
@@ -121,7 +125,7 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
                 onClick={() => onSelectFrame(videoId, frame.frameId)}
                 aria-current={isCurrent ? 'true' : undefined}
                 aria-label={`${isCurrent ? 'Khung hiện tại' : 'Khung'} ${frame.frameId}, ${formatTime(frame.timestamp)}`}
-                className={`relative aspect-video shrink-0 overflow-hidden rounded-lg border text-left transition-all ${
+                className={`relative aspect-video shrink-0 overflow-hidden rounded-lg border text-left transition-[border-color,box-shadow,opacity] ${
                   isCurrent
                     ? 'w-32 border-2 border-blue-600 bg-blue-50 ring-2 ring-blue-600/20'
                     : 'w-28 border-slate-200 bg-slate-50 hover:border-slate-400'
@@ -136,6 +140,8 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
                   <img
                     src={frame.thumbnailUrl}
                     alt=""
+                    width={224}
+                    height={126}
                     className="absolute inset-0 h-full w-full object-cover"
                     aria-hidden="true"
                   />
@@ -144,6 +150,8 @@ export const SurroundingFrames: React.FC<SurroundingFramesProps> = ({
                   <img
                     src={frame.imagePath}
                     alt=""
+                    width={224}
+                    height={126}
                     className="relative h-full w-full object-cover"
                     loading="lazy"
                     decoding="async"

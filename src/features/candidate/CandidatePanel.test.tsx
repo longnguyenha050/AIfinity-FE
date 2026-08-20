@@ -6,6 +6,7 @@ import { Candidate } from '../../api/types';
 vi.mock('../../api/client', () => ({
   api: { getKeyframeNeighbors: vi.fn(() => new Promise(() => undefined)) },
   getKeyframeImageUrl: (vid: string, fid: number) => `/api/v1/keyframes/${vid}/${fid}/image`,
+  withFreshKeyframeImageUrl: (url: string) => url,
 }));
 
 describe('CandidatePanel Component', () => {

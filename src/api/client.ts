@@ -6,9 +6,20 @@ import {
   QueryStateRecord,
   QueryTraceResponse,
   WorkflowResult,
+  HealthResponse,
 } from "./types";
 
 const BASE_URL = "/api/v1";
+// Changes to image lookup must take effect immediately even for URLs that a
+// previous app version marked as immutable in the browser cache.
+const KEYFRAME_IMAGE_REVISION = "20260820";
+
+export const withFreshKeyframeImageUrl = (url: string) => {
+  if (!url.startsWith(`${BASE_URL}/keyframes/`)) return url;
+  if (url.includes("image_revision=")) return url;
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}image_revision=${KEYFRAME_IMAGE_REVISION}`;
+};
 
 export const getKeyframeImageUrl = (
   videoId: string,
@@ -16,9 +27,10 @@ export const getKeyframeImageUrl = (
   keyframeIndex?: number | string | null
 ) => {
   const base = `${BASE_URL}/keyframes/${encodeURIComponent(videoId)}/${frameId}/image`;
-  return keyframeIndex != null && String(keyframeIndex).trim() !== ''
+  const url = keyframeIndex != null && String(keyframeIndex).trim() !== ''
     ? `${base}?keyframe_index=${encodeURIComponent(String(keyframeIndex))}`
     : base;
+  return withFreshKeyframeImageUrl(url);
 };
 
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
@@ -37,6 +49,12 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 }
 
 export const api = {
+  getHealth: (): Promise<HealthResponse> =>
+    fetch(`${BASE_URL}/health/db`).then(async (response) => {
+      if (!response.ok) throw new Error(`Health check failed: ${response.status}`);
+      return response.json();
+    }),
+
   // Main Search API
   search: (data: QueryRequest): Promise<WorkflowResult> =>
     request<WorkflowResult>("/search", {
@@ -54,11 +72,17 @@ export const api = {
   getQuery: (queryId: string): Promise<QueryStateRecord> =>
     request<QueryStateRecord>(`/queries/${queryId}`),
 
+  getQueryHistory: (limit: number = 50): Promise<QueryStateRecord[]> =>
+    request<QueryStateRecord[]>(`/queries/history?limit=${limit}`),
+
   understandQuery: (queryId: string): Promise<QueryStateRecord> =>
     request<QueryStateRecord>(`/queries/${queryId}/understand`, { method: "POST" }),
 
   getQueryTrace: (queryId: string): Promise<QueryTraceResponse> =>
     request<QueryTraceResponse>(`/queries/${queryId}/trace`),
+
+  getQueryResult: (queryId: string): Promise<WorkflowResult> =>
+    request<WorkflowResult>(`/queries/${queryId}/result`),
 
   patchParsedQuery: (
     queryId: string,
@@ -81,16 +105,17 @@ export const api = {
       method: "POST",
     }),
   // Keyframes & Surrounding Frames APIs
-  getKeyframeDetail: (videoId: string, frameId: number): Promise<KeyframeDetail> =>
-    request<KeyframeDetail>(`/keyframes/${videoId}/${frameId}`),
+  getKeyframeDetail: (videoId: string, frameId: number, keyframeIndex?: number | null): Promise<KeyframeDetail> =>
+    request<KeyframeDetail>(`/keyframes/${videoId}/${frameId}${keyframeIndex != null ? `?keyframe_index=${keyframeIndex}` : ''}`),
 
   getKeyframeNeighbors: (
     videoId: string,
     frameId: number,
     before: number = 5,
-    after: number = 5
+    after: number = 5,
+    keyframeIndex?: number | null
   ): Promise<KeyframeNeighborsResponse> =>
     request<KeyframeNeighborsResponse>(
-      `/keyframes/${videoId}/${frameId}/neighbors?before=${before}&after=${after}`
+      `/keyframes/${videoId}/${frameId}/neighbors?before=${before}&after=${after}${keyframeIndex != null ? `&keyframe_index=${keyframeIndex}` : ''}`
     ),
 };

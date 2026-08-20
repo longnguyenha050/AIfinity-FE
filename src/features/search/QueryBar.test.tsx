@@ -14,7 +14,7 @@ describe('QueryBar Component', () => {
       <QueryBar
         query="Test AIC Query"
         setQuery={setQuery}
-        taskType="auto"
+        taskType="KIS"
         setTaskType={setTaskType}
         mode="auto"
         setMode={setMode}
@@ -35,7 +35,7 @@ describe('QueryBar Component', () => {
       <QueryBar
         query="A man riding bike"
         setQuery={vi.fn()}
-        taskType="auto"
+        taskType="KIS"
         setTaskType={vi.fn()}
         mode="auto"
         setMode={vi.fn()}
@@ -49,5 +49,26 @@ describe('QueryBar Component', () => {
     const btn = screen.getByText(/Tìm kiếm/i);
     fireEvent.click(btn);
     expect(onSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows switching from auto workflow to review workflow', () => {
+    const setMode = vi.fn();
+    render(
+      <QueryBar
+        query="A man enters a room then opens a window"
+        setQuery={vi.fn()}
+        taskType="KIS"
+        setTaskType={vi.fn()}
+        mode="auto"
+        setMode={setMode}
+        onSearch={vi.fn()}
+        isLoading={false}
+        currentState="IDLE"
+        onReset={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'REVIEW' }));
+    expect(setMode).toHaveBeenCalledWith('review');
   });
 });

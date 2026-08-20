@@ -1,55 +1,71 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { EngineTraceInfo, SearchStrategy, TaskType } from '../../api/types';
+import { TaskType } from '../../api/types';
 import { Button } from '../../components/Button';
 import { Search, RotateCcw, Check, SlidersHorizontal, ChevronDown, ChevronUp } from 'lucide-react';
 
 interface QueryBarProps {
   query: string;
   setQuery: (q: string) => void;
-  taskType: TaskType | 'auto';
-  setTaskType: (t: TaskType | 'auto') => void;
-  mode: 'auto' | 'review';
-  setMode: (m: 'auto' | 'review') => void;
+  taskType: TaskType;
+  setTaskType: (t: TaskType) => void;
+  mode?: 'auto' | 'review';
+  setMode?: (m: 'auto' | 'review') => void;
   onSearch: () => void;
   isLoading: boolean;
   currentState: string;
-  engineTraces?: EngineTraceInfo[];
-  searchStrategy?: SearchStrategy | null;
   workflowStartedAt?: string | null;
   workflowCompletedAt?: string | null;
   retrievalDurationMs?: number | null;
   onReset: () => void;
-  topKSettings?: {
-    visualTopK: number;
-    fusionTopK: number;
-    rerankTopK: number;
-    qaTopK: number;
-  };
-  setTopKSettings?: (settings: {
-    visualTopK: number;
-    fusionTopK: number;
-    rerankTopK: number;
-    qaTopK: number;
-  }) => void;
+  topKSettings?: TopKSettings;
+  setTopKSettings?: (settings: TopKSettings) => void;
 }
+
+export interface TopKSettings {
+  visualTopK: number;
+  captionTopK: number;
+  ocrTopK: number;
+  objectTopK: number;
+  fusionTopK: number;
+  rerankTopK: number;
+  qaTopK: number;
+}
+
+const DEFAULT_TOP_K: TopKSettings = {
+  visualTopK: 50,
+  captionTopK: 50,
+  ocrTopK: 50,
+  objectTopK: 50,
+  fusionTopK: 50,
+  rerankTopK: 20,
+  qaTopK: 3,
+};
+
+const TOP_K_FIELDS: Array<{ key: keyof TopKSettings; label: string; max: number }> = [
+  { key: 'visualTopK', label: 'Qdrant Visual', max: 500 },
+  { key: 'captionTopK', label: 'Caption (ES + Qdrant)', max: 500 },
+  { key: 'ocrTopK', label: 'Elasticsearch OCR', max: 500 },
+  { key: 'objectTopK', label: 'Elasticsearch Object', max: 500 },
+  { key: 'fusionTopK', label: 'Fusion', max: 200 },
+  { key: 'rerankTopK', label: 'LLM Rerank', max: 100 },
+  { key: 'qaTopK', label: 'QA Evidence', max: 20 },
+];
 
 export const QueryBar: React.FC<QueryBarProps> = ({
   query,
   setQuery,
   taskType,
   setTaskType,
-  mode,
+  mode = 'auto',
   setMode,
   onSearch,
   isLoading,
   currentState,
-  engineTraces = [],
-  searchStrategy,
   workflowStartedAt,
   workflowCompletedAt,
   retrievalDurationMs,
   onReset,
-  topKSettings = { visualTopK: 50, fusionTopK: 50, rerankTopK: 20, qaTopK: 3 },
+  topKSettings = DEFAULT_TOP_K,
   setTopKSettings,
 }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -81,31 +97,10 @@ export const QueryBar: React.FC<QueryBarProps> = ({
       : `${(retrievalDurationMs / 1000).toFixed(1)}s`;
 
   const steps = [
-    { label: 'Parsed', active: ['CREATED', 'QUERY_PARSED', 'PENDING_QUERY_REVIEW'], done: ['QUERY_APPROVED', 'SEARCHING', 'FUSING', 'RERANKING', 'ANSWERING', 'COMPLETED'] },
-    { label: 'Retrieved', active: ['SEARCHING'], done: ['FUSING', 'RERANKING', 'ANSWERING', 'COMPLETED'] },
-    { label: 'Reranked', active: ['RERANKING', 'ANSWERING'], done: ['COMPLETED'] },
+    { label: 'Parsed', active: ['CREATED', 'QUERY_PARSED', 'PENDING_QUERY_REVIEW'], done: ['QUERY_APPROVED', 'SEARCHING', 'FUSING', 'RERANKING', 'ANSWERING', 'COMPLETED', 'COMPLETED_WITH_ERRORS'] },
+    { label: 'Retrieved', active: ['SEARCHING'], done: ['FUSING', 'RERANKING', 'ANSWERING', 'COMPLETED', 'COMPLETED_WITH_ERRORS'] },
+    { label: 'Reranked', active: ['RERANKING', 'ANSWERING'], done: ['COMPLETED', 'COMPLETED_WITH_ERRORS'] },
   ];
-
-  const activeEngines = ['visual', 'caption', 'ocr', 'object'].filter((engine) =>
-    searchStrategy ? searchStrategy[engine as keyof SearchStrategy] : ['visual', 'caption'].includes(engine)
-  );
-  const runtimeItems = engineTraces.length > 0
-    ? engineTraces.map((trace) => ({
-        label: trace.engine,
-        detail: `${trace.result_count} hits · ${trace.engine_latency_ms.toFixed(0)}ms`,
-        state: trace.retrieval_mode === 'error' ? 'error' : 'done',
-      }))
-    : currentState === 'CREATED' || currentState === 'QUERY_PARSED'
-      ? [{ label: 'Query Understanding', detail: 'đang tách query', state: 'running' }]
-      : currentState === 'SEARCHING'
-        ? activeEngines.map((engine) => ({ label: engine, detail: 'đang retrieve', state: 'running' }))
-        : currentState === 'FUSING'
-          ? [{ label: 'Fusion', detail: 'đang gộp candidates', state: 'running' }]
-          : currentState === 'RERANKING'
-            ? [{ label: 'Rerank', detail: 'đang xếp hạng', state: 'running' }]
-            : currentState === 'ANSWERING'
-              ? [{ label: 'QA', detail: 'đang tạo câu trả lời', state: 'running' }]
-              : [];
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -120,17 +115,21 @@ export const QueryBar: React.FC<QueryBarProps> = ({
     <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-subtle space-y-3">
       {/* Search Input Box */}
       <div className="relative flex items-center">
+        <label htmlFor="main-search-query" className="sr-only">Câu truy vấn video</label>
         <div className="absolute left-3.5 top-3.5 text-slate-400">
           <Search className="w-4 h-4" />
         </div>
         <textarea
+          id="main-search-query"
+          name="search-query"
+          autoComplete="off"
           ref={inputRef}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder="Nhập câu truy vấn tìm kiếm video AIC 2026... (Ấn '/' để nhắm vào ô này)"
           rows={2}
-          className="w-full pl-10 pr-24 py-2.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-sans text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none resize-none transition-all"
+          className="w-full pl-10 pr-24 py-2.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-sans text-slate-900 placeholder:text-slate-400 focus:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30 resize-none transition-[background-color,border-color,box-shadow]"
         />
         <div className="absolute right-3 top-3 flex items-center gap-1.5">
           <Button
@@ -162,10 +161,11 @@ export const QueryBar: React.FC<QueryBarProps> = ({
           {/* Task Type Selector */}
           <div className="flex items-center gap-1.5 bg-slate-100 p-0.5 rounded-md border border-slate-200">
             <span className="text-[11px] font-medium text-slate-500 px-2">Task:</span>
-            {(['auto', 'KIS', 'QA', 'TRAKE'] as const).map((t) => (
+            {(['KIS', 'QA', 'TRAKE'] as const).map((t) => (
               <button
                 key={t}
                 onClick={() => setTaskType(t)}
+                aria-pressed={taskType === t}
                 className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
                   taskType === t
                     ? 'bg-blue-600 text-white shadow-xs'
@@ -177,23 +177,32 @@ export const QueryBar: React.FC<QueryBarProps> = ({
             ))}
           </div>
 
-          {/* Mode Selector */}
-          <div className="flex items-center gap-1.5 bg-slate-100 p-0.5 rounded-md border border-slate-200">
-            <span className="text-[11px] font-medium text-slate-500 px-2">Workflow:</span>
-            {(['auto', 'review'] as const).map((m) => (
-              <button
-                key={m}
-                onClick={() => setMode(m)}
-                className={`px-2.5 py-1 rounded text-xs font-semibold uppercase tracking-wider transition-colors ${
-                  mode === m
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                }`}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
+          {setMode && (
+            <div
+              className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 p-0.5"
+              aria-label="Chế độ thực thi"
+            >
+              <span className="px-2 text-[11px] font-medium text-slate-500">Workflow:</span>
+              {(['auto', 'review'] as const).map((workflowMode) => (
+                <button
+                  key={workflowMode}
+                  type="button"
+                  onClick={() => setMode(workflowMode)}
+                  aria-pressed={mode === workflowMode}
+                  title={workflowMode === 'auto'
+                    ? 'Tự động chạy ngay sau khi hiểu truy vấn'
+                    : 'Dừng ở Query Plan để xem, chỉnh sửa và duyệt trước khi tìm kiếm'}
+                  className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    mode === workflowMode
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900'
+                  }`}
+                >
+                  {workflowMode === 'auto' ? 'AUTO' : 'REVIEW'}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Advanced Top-K Toggle */}
           <button
@@ -260,86 +269,32 @@ export const QueryBar: React.FC<QueryBarProps> = ({
         </div>
       </div>
 
-      {runtimeItems.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2 text-[10px]" aria-live="polite">
-          <span className="font-semibold uppercase tracking-wide text-slate-400">Runtime</span>
-          {runtimeItems.map((item) => (
-            <span
-              key={item.label}
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono ${
-                item.state === 'running'
-                  ? 'border-blue-200 bg-blue-50 text-blue-700'
-                  : item.state === 'error'
-                    ? 'border-rose-200 bg-rose-50 text-rose-700'
-                    : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-              }`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${item.state === 'running' ? 'bg-blue-600 animate-pulse' : item.state === 'error' ? 'bg-rose-600' : 'bg-emerald-600'}`} />
-              {item.label}: {item.detail}
-            </span>
-          ))}
-        </div>
-      )}
-
       {/* Advanced Top-K Settings Collapsible Panel */}
       {showAdvanced && (
-        <div className="p-3 bg-slate-50 border border-slate-200 rounded-md grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-2">
-          <div>
-            <label className="text-slate-500 block mb-1 font-medium">Visual Top-K:</label>
-            <input
-              type="number"
-              value={topKSettings.visualTopK}
-              onChange={(e) =>
-                setTopKSettings?.({
-                  ...topKSettings,
-                  visualTopK: parseInt(e.target.value, 10) || 100,
-                })
-              }
-              className="w-full px-2 py-1 bg-white border border-slate-200 rounded text-slate-900 font-mono text-xs focus:border-blue-600 outline-none"
-            />
-          </div>
-          <div>
-            <label className="text-slate-500 block mb-1 font-medium">Fusion Top-K:</label>
-            <input
-              type="number"
-              value={topKSettings.fusionTopK}
-              onChange={(e) =>
-                setTopKSettings?.({
-                  ...topKSettings,
-                  fusionTopK: parseInt(e.target.value, 10) || 50,
-                })
-              }
-              className="w-full px-2 py-1 bg-white border border-slate-200 rounded text-slate-900 font-mono text-xs focus:border-blue-600 outline-none"
-            />
-          </div>
-          <div>
-            <label className="text-slate-500 block mb-1 font-medium">Rerank Top-K:</label>
-            <input
-              type="number"
-              value={topKSettings.rerankTopK}
-              onChange={(e) =>
-                setTopKSettings?.({
-                  ...topKSettings,
-                  rerankTopK: parseInt(e.target.value, 10) || 20,
-                })
-              }
-              className="w-full px-2 py-1 bg-white border border-slate-200 rounded text-slate-900 font-mono text-xs focus:border-blue-600 outline-none"
-            />
-          </div>
-          <div>
-            <label className="text-slate-500 block mb-1 font-medium">QA Top-K:</label>
-            <input
-              type="number"
-              value={topKSettings.qaTopK}
-              onChange={(e) =>
-                setTopKSettings?.({
-                  ...topKSettings,
-                  qaTopK: parseInt(e.target.value, 10) || 3,
-                })
-              }
-              className="w-full px-2 py-1 bg-white border border-slate-200 rounded text-slate-900 font-mono text-xs focus:border-blue-600 outline-none"
-            />
-          </div>
+        <div className="grid grid-cols-2 gap-3 rounded-md border border-slate-200 bg-slate-50 p-3 pt-2 text-xs sm:grid-cols-4">
+          {TOP_K_FIELDS.map((field) => (
+            <div key={field.key}>
+              <label htmlFor={`top-k-${field.key}`} className="mb-1 block font-medium text-slate-500">{field.label} Top-K:</label>
+              <input
+                id={`top-k-${field.key}`}
+                name={field.key}
+                type="number"
+                inputMode="numeric"
+                autoComplete="off"
+                min={1}
+                max={field.max}
+                value={topKSettings[field.key]}
+                onChange={(event) => {
+                  const value = Number.parseInt(event.target.value, 10);
+                  setTopKSettings?.({
+                    ...topKSettings,
+                    [field.key]: Number.isFinite(value) ? Math.min(field.max, Math.max(1, value)) : 1,
+                  });
+                }}
+                className="w-full rounded border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30"
+              />
+            </div>
+          ))}
         </div>
       )}
     </div>

@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Candidate } from '../../api/types';
+import { getKeyframeImageUrl, withFreshKeyframeImageUrl } from '../../api/client';
 import { Button } from '../../components/Button';
 import { Check, Film } from 'lucide-react';
 
@@ -22,14 +23,29 @@ export const EventCandidate: React.FC<EventCandidateProps> = ({
   onSelect,
   onAddToSubmission,
 }) => {
-  const timestampStr = candidate?.timestamp != null
+  const [imageFailed, setImageFailed] = useState(false);
+  const timestampStr = candidate?.metadata?.timestamp_available !== false && candidate?.timestamp != null
     ? `${Math.floor(candidate.timestamp / 60).toString().padStart(2, '0')}:${Math.floor(candidate.timestamp % 60).toString().padStart(2, '0')}`
     : `Frame ${frameId}`;
+  const candidateImageUrl = candidate?.thumbnail_url || candidate?.image_path;
+  const imageUrl = candidateImageUrl?.startsWith('http://') || candidateImageUrl?.startsWith('https://')
+    ? candidateImageUrl
+    : getKeyframeImageUrl(videoId, frameId, candidate?.metadata?.keyframe_index);
 
   return (
     <div
       onClick={onSelect}
-      className={`relative p-3 rounded-lg border transition-all cursor-pointer bg-white flex flex-col gap-2 ${
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onSelect?.();
+        }
+      }}
+      role="button"
+      tabIndex={0}
+      aria-label={`Chọn sự kiện ${eventIndex + 1}, frame ${frameId}`}
+      className={`relative p-3 rounded-lg border transition-[border-color,box-shadow] cursor-pointer bg-white flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
         isSelected
           ? 'border-blue-600 ring-2 ring-blue-500/20 shadow-md'
           : 'border-slate-200 hover:border-slate-300 hover:shadow-subtle'
@@ -45,21 +61,19 @@ export const EventCandidate: React.FC<EventCandidateProps> = ({
       </div>
 
       <div className="relative aspect-video bg-slate-900 rounded overflow-hidden flex items-center justify-center group">
-        <img
-          src={
-            candidate?.image_path ||
-            `https://picsum.photos/seed/${videoId}_${frameId}/320/180`
-          }
-          alt={`Event ${eventIndex + 1} Frame ${frameId}`}
-          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-          onError={(e) => {
-            const image = e.currentTarget;
-            // A placeholder failure must not reassign itself indefinitely.
-            image.onerror = null;
-            image.src =
-              'https://placehold.co/320x180/0f172a/94a3b8?text=Keyframe+' + frameId;
-          }}
-        />
+        {imageFailed ? (
+          <span className="text-xs text-slate-400">Không tải được keyframe</span>
+        ) : (
+          <img
+            src={withFreshKeyframeImageUrl(imageUrl)}
+            alt={`Event ${eventIndex + 1}, frame ${frameId}`}
+            width={320}
+            height={180}
+            loading="lazy"
+            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+            onError={() => setImageFailed(true)}
+          />
+        )}
         <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
           {onAddToSubmission && (
             <Button
@@ -78,7 +92,7 @@ export const EventCandidate: React.FC<EventCandidateProps> = ({
 
       <div className="flex items-center justify-between text-xs text-slate-600 pt-1 border-t border-slate-100 font-mono">
         <span>Frame ID: {frameId}</span>
-        {candidate && <span>Score: {(candidate.score * 100).toFixed(0)}%</span>}
+        {candidate?.metadata?.score_available !== false && candidate && <span>Score: {(candidate.score * 100).toFixed(0)}%</span>}
       </div>
     </div>
   );

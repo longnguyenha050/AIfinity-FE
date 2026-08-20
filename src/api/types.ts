@@ -12,6 +12,7 @@ export type QueryState =
   | "RERANKING"
   | "ANSWERING"
   | "COMPLETED"
+  | "COMPLETED_WITH_ERRORS"
   | "FAILED";
 
 export interface SearchStrategy {
@@ -45,13 +46,16 @@ export interface ParsedQuery {
 export interface QueryRequest {
   query: string;
   mode?: "auto" | "review";
-  task_type?: TaskType | "auto";
+  task_type: TaskType;
   retrieval_top_k?: number;
   fusion_top_k?: number;
   rerank_top_k?: number;
   qa_top_k?: number;
   top_k?: number;
   visual_top_k?: number;
+  caption_top_k?: number;
+  ocr_top_k?: number;
+  object_top_k?: number;
 }
 
 export interface ApproveQueryRequest {
@@ -150,6 +154,12 @@ export interface QAResult {
   frame_id: number;
   answer: string;
   confidence: number;
+  evidence_mode?: string | null;
+  timestamp?: number | null;
+  watch_url?: string | null;
+  keyframe_index?: number | null;
+  image_url?: string | null;
+  metadata?: CandidateMetadata;
 }
 
 export interface TRAKEResult {
@@ -160,6 +170,27 @@ export interface TRAKEResult {
 }
 
 export type WorkflowResult = KISResult | QAResult | TRAKEResult;
+
+export type SubmissionEntry =
+  | {
+      submission_id: string;
+      task_type: "KIS";
+      video_id: string;
+      frame_id: number;
+    }
+  | {
+      submission_id: string;
+      task_type: "QA";
+      video_id: string;
+      frame_id: number;
+      answer: string;
+    }
+  | {
+      submission_id: string;
+      task_type: "TRAKE";
+      video_id: string;
+      frame_ids: number[];
+    };
 
 export type RetrievalMode =
   | "live"
@@ -188,12 +219,20 @@ export interface QueryStateRecord {
   query_id: string;
   raw_query: string;
   mode: "auto" | "review";
+  task_type?: TaskType | null;
   state: QueryState;
+  visual_top_k?: number | null;
+  caption_top_k?: number | null;
+  ocr_top_k?: number | null;
+  object_top_k?: number | null;
   parsed_query?: ParsedQuery | null;
   search_started_at?: string | null;
   search_completed_at?: string | null;
   search_duration_ms?: number | null;
   engine_traces?: EngineTraceInfo[];
+  workflow_result?: WorkflowResult | null;
+  has_workflow_result?: boolean;
+  execution_claimed?: boolean;
   version: number;
   created_at: string;
   updated_at: string;
@@ -236,4 +275,9 @@ export interface QueryTraceResponse {
   engine_traces?: EngineTraceInfo[];
   audit_log: Array<Record<string, unknown>>;
   version: number;
+}
+
+export interface HealthResponse {
+  status: "ok" | "degraded";
+  databases?: Record<string, { status: string; detail?: string }>;
 }

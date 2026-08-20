@@ -48,11 +48,28 @@ export function useQueryTrace(queryId: string | null, enabled: boolean = true) {
     enabled: Boolean(queryId) && enabled,
     refetchInterval: (query) => {
       const state = query.state.data?.state;
-      if (state === 'COMPLETED' || state === 'FAILED') {
+      if (state === 'COMPLETED' || state === 'COMPLETED_WITH_ERRORS' || state === 'FAILED') {
         return false;
       }
       return 500;
     },
+  });
+}
+
+export function useBackendHealth() {
+  return useQuery({
+    queryKey: ['backendHealth'],
+    queryFn: api.getHealth,
+    retry: 1,
+    refetchInterval: 15_000,
+  });
+}
+
+export function useQueryHistory(enabled: boolean = true) {
+  return useQuery({
+    queryKey: ['queryHistory'],
+    queryFn: () => api.getQueryHistory(50),
+    enabled,
   });
 }
 

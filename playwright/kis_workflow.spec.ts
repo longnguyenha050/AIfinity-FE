@@ -1,11 +1,13 @@
 import { test, expect } from '@playwright/test';
+import { mockWorkflowApi } from './mockApi';
 
 test.describe('AIC 2026 - KIS (Known Item Search) Workflow', () => {
   test('executes KIS search and views candidate details', async ({ page }) => {
-    await page.goto('http://127.0.0.1:3000');
+    await mockWorkflowApi(page, 'KIS');
+    await page.goto('/');
 
     // Check heading
-    await expect(page.getByText('AIC 2026')).toBeVisible();
+    await expect(page.getByText('AIC 2026', { exact: true })).toBeVisible();
 
     // Type query
     const searchInput = page.locator('textarea');
@@ -14,7 +16,16 @@ test.describe('AIC 2026 - KIS (Known Item Search) Workflow', () => {
     // Click search button
     await page.click('button:has-text("Tìm kiếm")');
 
-    // Verify candidates or empty state appears
-    await expect(page.locator('body')).toBeVisible();
+    await expect(page.getByText('L01_V001').first()).toBeVisible();
+    await expect(page.getByText(/Frame 505/).first()).toBeVisible();
+  });
+
+  test('restores a completed result after reload from query URL', async ({ page }) => {
+    await mockWorkflowApi(page, 'KIS');
+    await page.goto('/?query_id=query-e2e');
+
+    await expect(page.getByText('L01_V001').first()).toBeVisible();
+    await expect(page.getByText(/Frame 505/).first()).toBeVisible();
+    await expect(page.locator('textarea')).toHaveValue('test query');
   });
 });

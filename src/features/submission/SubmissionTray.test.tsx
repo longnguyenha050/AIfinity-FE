@@ -1,19 +1,15 @@
 import { render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
-import { SubmissionTray } from './SubmissionTray';
-import { Candidate } from '../../api/types';
+import { buildSubmissionCsv, SubmissionTray } from './SubmissionTray';
+import { SubmissionEntry } from '../../api/types';
 
 describe('SubmissionTray Component', () => {
-  const mockSubmissions: Candidate[] = [
+  const mockSubmissions: SubmissionEntry[] = [
     {
-      candidate_id: 'cand_1',
-      keyframe_id: 'L01_V001/0100',
+      submission_id: 'KIS:L01_V001:100',
+      task_type: 'KIS',
       video_id: 'L01_V001',
       frame_id: 100,
-      timestamp: 4.0,
-      source: 'visual',
-      score: 0.95,
-      rank: 1,
     },
   ];
 
@@ -23,12 +19,24 @@ describe('SubmissionTray Component', () => {
         isOpen={true}
         onClose={vi.fn()}
         submissionList={mockSubmissions}
-        onRemoveCandidate={vi.fn()}
+        onRemove={vi.fn()}
         onClearAll={vi.fn()}
       />
     );
 
     expect(screen.getByText('Submission Tray')).toBeInTheDocument();
-    expect(screen.getByText('L01_V001')).toBeInTheDocument();
+    expect(screen.getByText(/L01_V001/)).toBeInTheDocument();
+  });
+
+  it('builds the exact headerless AIC 2026 formats', () => {
+    const entries: SubmissionEntry[] = [
+      ...mockSubmissions,
+      { submission_id: 'QA:1', task_type: 'QA', video_id: 'L05_V005', frame_id: 888, answer: 'màu xanh, đậm' },
+      { submission_id: 'TRAKE:1', task_type: 'TRAKE', video_id: 'L10_V010', frame_ids: [101, 156, 203, 251] },
+    ];
+
+    expect(buildSubmissionCsv('KIS', entries)).toBe('L01_V001,100');
+    expect(buildSubmissionCsv('QA', entries)).toBe('L05_V005,888,"màu xanh, đậm"');
+    expect(buildSubmissionCsv('TRAKE', entries)).toBe('L10_V010,101,156,203,251');
   });
 });

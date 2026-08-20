@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api/client';
 import {
   Candidate,
@@ -10,8 +10,9 @@ import {
   TaskType,
   TRAKEResult,
   WorkflowResult,
+  SubmissionEntry,
 } from './api/types';
-import { useQueryTrace } from './hooks/useSearchApi';
+import { useBackendHealth, useQueryHistory, useQueryTrace } from './hooks/useSearchApi';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { QueryBar } from './features/search/QueryBar';
 import { QueryPlanPanel } from './features/query-plan/QueryPlanPanel';
@@ -22,24 +23,34 @@ import { QAPanel } from './features/qa/QAPanel';
 import { TrakePanel } from './features/trake/TrakePanel';
 import { SubmissionTray } from './features/submission/SubmissionTray';
 import { TraceDrawer } from './features/debug/TraceDrawer';
+import { QueryHistoryDrawer } from './features/history/QueryHistoryDrawer';
 import { EmptyState } from './components/EmptyState';
 import { Button } from './components/Button';
-import { Search } from 'lucide-react';
+import { Clock3, Search } from 'lucide-react';
+import type { TopKSettings } from './features/search/QueryBar';
+
+const setQueryIdInUrl = (queryId: string | null) => {
+  const url = new URL(window.location.href);
+  if (queryId) url.searchParams.set('query_id', queryId);
+  else url.searchParams.delete('query_id');
+  window.history.replaceState(null, '', url);
+};
 
 export default function App() {
   const [query, setQuery] = useState('Người đàn ông mặc áo đỏ đang đạp xe');
-  const [taskType, setTaskType] = useState<TaskType | 'auto'>('auto');
+  const [taskType, setTaskType] = useState<TaskType>('KIS');
   const [mode, setMode] = useState<'auto' | 'review'>('auto');
 
   const [isLoading, setIsLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [historyResultMessage, setHistoryResultMessage] = useState<string | null>(null);
   const [currentStateRecord, setCurrentStateRecord] = useState<QueryStateRecord | null>(null);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [qaResult, setQaResult] = useState<QAResult | null>(null);
   const [trakeResult, setTrakeResult] = useState<TRAKEResult | null>(null);
 
   const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(null);
-  const [submissionList, setSubmissionList] = useState<Candidate[]>([]);
+  const [submissionList, setSubmissionList] = useState<SubmissionEntry[]>([]);
   const [acceptedCandidateIds, setAcceptedCandidateIds] = useState<string[]>([]);
   const [rejectedCandidateIds, setRejectedCandidateIds] = useState<string[]>([]);
 
@@ -49,8 +60,11 @@ export default function App() {
   const [hideDuplicates, setHideDuplicates] = useState(false);
 
   // Advanced Top-K Settings State
-  const [topKSettings, setTopKSettings] = useState({
+  const [topKSettings, setTopKSettings] = useState<TopKSettings>({
     visualTopK: 50,
+    captionTopK: 50,
+    ocrTopK: 50,
+    objectTopK: 50,
     fusionTopK: 50,
     rerankTopK: 20,
     qaTopK: 3,
@@ -59,6 +73,12 @@ export default function App() {
   // Traces & Drawers
   const [isDebugOpen, setIsDebugOpen] = useState(false);
   const [isSubmissionOpen, setIsSubmissionOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const recoveredResultIds = useRef(new Set<string>());
+  const autoOpenedDebugQueryIds = useRef(new Set<string>());
+  const { data: backendHealth, isError: isBackendUnavailable } = useBackendHealth();
+  const isBackendDegraded = backendHealth?.status === 'degraded';
+  const { data: queryHistory = [], isLoading: isHistoryLoading } = useQueryHistory(isHistoryOpen);
 
   // TanStack Query for Query Trace Data
   const { data: traceData } = useQueryTrace(
@@ -85,6 +105,16 @@ export default function App() {
         audit_log: traceData.audit_log as QueryStateRecord['audit_log'],
       };
     });
+  }, [traceData]);
+
+  useEffect(() => {
+    if (!traceData || autoOpenedDebugQueryIds.current.has(traceData.query_id)) return;
+    const hasOperationalIssue = traceData.state === 'FAILED'
+      || traceData.state === 'COMPLETED_WITH_ERRORS'
+      || traceData.engine_traces?.some((trace) => trace.retrieval_mode === 'error' || trace.retrieval_mode === 'fallback');
+    if (!hasOperationalIssue) return;
+    autoOpenedDebugQueryIds.current.add(traceData.query_id);
+    setIsDebugOpen(true);
   }, [traceData]);
 
   // Keyboard Shortcuts Registration
@@ -119,6 +149,7 @@ export default function App() {
       setSelectedCandidate(null);
       setIsDebugOpen(false);
       setIsSubmissionOpen(false);
+      setIsHistoryOpen(false);
     },
     onApprovePlan: () => {
       if (currentStateRecord?.state === 'PENDING_QUERY_REVIEW' && currentStateRecord.parsed_query) {
@@ -129,6 +160,8 @@ export default function App() {
 
   // Helper to map and apply workflow result to UI state
   const applyWorkflowResult = (result: WorkflowResult) => {
+    setTaskType(result.task_type);
+    setHistoryResultMessage(null);
     if (result.task_type === 'KIS') {
       const mapped: Candidate[] = result.results.map((r: KISCandidate, idx: number) => ({
         candidate_id: `cand_${r.video_id}_${r.frame_id}`,
@@ -165,11 +198,19 @@ export default function App() {
           keyframe_id: `${result.video_id}/${result.frame_id.toString().padStart(3, '0')}`,
           video_id: result.video_id,
           frame_id: result.frame_id,
-          timestamp: result.frame_id / 25.0,
-          source: 'visual',
+          timestamp: result.timestamp ?? result.frame_id / 25.0,
+          source: result.evidence_mode === 'visual' ? 'visual' : 'caption',
           score: result.confidence,
           final_score: result.confidence,
           rank: 1,
+          image_path: result.image_url ?? undefined,
+          thumbnail_url: result.image_url ?? undefined,
+          metadata: {
+            ...(result.metadata || {}),
+            watch_url: result.watch_url,
+            keyframe_index: result.keyframe_index,
+            evidence_mode: result.evidence_mode,
+          },
         },
       ];
       setCandidates(mapped);
@@ -180,11 +221,12 @@ export default function App() {
         keyframe_id: `${result.video_id}/${fid.toString().padStart(3, '0')}`,
         video_id: result.video_id,
         frame_id: fid,
-        timestamp: fid / 25.0,
+        timestamp: 0,
         source: 'visual',
-        score: 0.95 - idx * 0.05,
-        final_score: 0.95 - idx * 0.05,
+        score: 0,
+        final_score: undefined,
         rank: idx + 1,
+        metadata: { score_available: false, timestamp_available: false, task_type: 'TRAKE', event_index: idx + 1 },
       }));
       setCandidates(mapped);
     }
@@ -197,28 +239,92 @@ export default function App() {
     setCurrentStateRecord(await api.getQuery(record.query_id));
   };
 
-  const handleExecuteSearch = async () => {
+  const recoverWorkflowResult = async (
+    record: QueryStateRecord,
+    fromHistory = false,
+    forceRefresh = false,
+  ) => {
+    if (forceRefresh) {
+      recoveredResultIds.current.delete(record.query_id);
+    }
+    if (recoveredResultIds.current.has(record.query_id)) return;
+    recoveredResultIds.current.add(record.query_id);
+    try {
+      const result = record.workflow_result ?? await api.getQueryResult(record.query_id);
+      applyWorkflowResult(result);
+    } catch (error) {
+      recoveredResultIds.current.delete(record.query_id);
+      const message = error instanceof Error ? error.message : 'Không thể khôi phục kết quả.';
+      if (fromHistory) {
+        setHistoryResultMessage(
+          `Kết quả của truy vấn lịch sử này không được lưu nên không thể dựng Result Cards. (${message})`
+        );
+      } else {
+        setSearchError(message);
+      }
+    }
+  };
+
+  useEffect(() => {
+    const queryId = new URL(window.location.href).searchParams.get('query_id');
+    if (!queryId) return;
+    void api.getQuery(queryId).then((record) => {
+      setCurrentStateRecord(record);
+      setQuery(record.raw_query);
+      setTaskType(record.task_type ?? record.parsed_query?.task_type ?? 'KIS');
+      if (record.state === 'COMPLETED' || record.state === 'COMPLETED_WITH_ERRORS') {
+        void recoverWorkflowResult(record);
+      }
+    }).catch((error) => {
+      setSearchError(error instanceof Error ? error.message : 'Không thể khôi phục truy vấn.');
+      setQueryIdInUrl(null);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!currentStateRecord || candidates.length > 0) return;
+    if (currentStateRecord.state === 'COMPLETED' || currentStateRecord.state === 'COMPLETED_WITH_ERRORS') {
+      void recoverWorkflowResult(currentStateRecord);
+    }
+  }, [currentStateRecord, candidates.length]);
+
+  const handleExecuteSearch = async (queryOverride?: string) => {
+    const submittedQuery = queryOverride ?? query;
     setIsLoading(true);
     setSearchError(null);
+    setHistoryResultMessage(null);
     setQaResult(null);
     setTrakeResult(null);
     setSelectedCandidate(null);
+    setCandidates([]);
+    setSubmissionList([]);
+    setAcceptedCandidateIds([]);
+    setRejectedCandidateIds([]);
 
     try {
       const payload: QueryRequest = {
-        query,
+        query: submittedQuery,
         mode,
-        task_type: taskType === 'auto' ? undefined : taskType,
-        retrieval_top_k: topKSettings.visualTopK,
+        task_type: taskType,
+        retrieval_top_k: Math.max(
+          topKSettings.visualTopK,
+          topKSettings.captionTopK,
+          topKSettings.ocrTopK,
+          topKSettings.objectTopK,
+        ),
         fusion_top_k: topKSettings.fusionTopK,
         rerank_top_k: topKSettings.rerankTopK,
         qa_top_k: topKSettings.qaTopK,
         top_k: topKSettings.visualTopK,
         visual_top_k: topKSettings.visualTopK,
+        caption_top_k: topKSettings.captionTopK,
+        ocr_top_k: topKSettings.ocrTopK,
+        object_top_k: topKSettings.objectTopK,
       };
 
       const createdRecord = await api.createQuery(payload);
       setCurrentStateRecord(createdRecord);
+      setQueryIdInUrl(createdRecord.query_id);
       const record = await api.understandQuery(createdRecord.query_id);
       setCurrentStateRecord(record);
 
@@ -233,10 +339,11 @@ export default function App() {
      }
    };
 
-   const handleApproveQueryPlan = async (updatedParsed: ParsedQuery) => {
+  const handleApproveQueryPlan = async (updatedParsed: ParsedQuery) => {
      if (!currentStateRecord) return;
      setIsLoading(true);
      setSearchError(null);
+     setTaskType(updatedParsed.task_type);
      try {
       const patched = await api.patchParsedQuery(
          currentStateRecord.query_id,
@@ -264,19 +371,75 @@ export default function App() {
     setQaResult(null);
     setTrakeResult(null);
     setSelectedCandidate(null);
+    setSearchError(null);
+    setHistoryResultMessage(null);
+    setSubmissionList([]);
+    setAcceptedCandidateIds([]);
+    setRejectedCandidateIds([]);
+    recoveredResultIds.current.clear();
+    setQueryIdInUrl(null);
+  };
+
+  const addSubmission = (entry: SubmissionEntry) => {
+    setSubmissionList((current) => {
+      if (current.some((item) => item.submission_id === entry.submission_id)) return current;
+      return current.length >= 100 ? current : [...current, entry];
+    });
   };
 
   const handleAcceptCandidate = (cand: Candidate) => {
-    if (!acceptedCandidateIds.includes(cand.candidate_id)) {
-      setAcceptedCandidateIds([...acceptedCandidateIds, cand.candidate_id]);
-      setSubmissionList([...submissionList, cand]);
+    if (taskType === 'QA' && qaResult) {
+      addSubmission({
+        submission_id: `QA:${qaResult.video_id}:${qaResult.frame_id}:${qaResult.answer}`,
+        task_type: 'QA',
+        video_id: qaResult.video_id,
+        frame_id: qaResult.frame_id,
+        answer: qaResult.answer,
+      });
+    } else if (taskType === 'TRAKE' && trakeResult) {
+      addSubmission({
+        submission_id: `TRAKE:${trakeResult.video_id}:${trakeResult.frame_ids.join(':')}`,
+        task_type: 'TRAKE',
+        video_id: trakeResult.video_id,
+        frame_ids: trakeResult.frame_ids,
+      });
+    } else {
+      addSubmission({
+        submission_id: `KIS:${cand.video_id}:${cand.frame_id}`,
+        task_type: 'KIS',
+        video_id: cand.video_id,
+        frame_id: cand.frame_id,
+      });
     }
+    setAcceptedCandidateIds((current) =>
+      current.includes(cand.candidate_id) ? current : [...current, cand.candidate_id]
+    );
+    setRejectedCandidateIds((current) => current.filter((id) => id !== cand.candidate_id));
   };
 
   const handleRejectCandidate = (cand: Candidate) => {
-    if (!rejectedCandidateIds.includes(cand.candidate_id)) {
-      setRejectedCandidateIds([...rejectedCandidateIds, cand.candidate_id]);
+    setRejectedCandidateIds((current) =>
+      current.includes(cand.candidate_id) ? current : [...current, cand.candidate_id]
+    );
+    setAcceptedCandidateIds((current) => current.filter((id) => id !== cand.candidate_id));
+    setSubmissionList((current) =>
+      current.filter((entry) => {
+        if (entry.video_id !== cand.video_id) return true;
+        if (entry.task_type === 'TRAKE') return !entry.frame_ids.includes(cand.frame_id);
+        return entry.frame_id !== cand.frame_id;
+      })
+    );
+  };
+
+  const removeSubmission = (submissionId: string) => {
+    const removed = submissionList.find((entry) => entry.submission_id === submissionId);
+    if (removed) {
+      const removedCandidateIds = removed.task_type === 'TRAKE'
+        ? removed.frame_ids.map((frameId) => `cand_${removed.video_id}_${frameId}`)
+        : [`cand_${removed.video_id}_${removed.frame_id}`];
+      setAcceptedCandidateIds((ids) => ids.filter((id) => !removedCandidateIds.includes(id)));
     }
+    setSubmissionList((current) => current.filter((entry) => entry.submission_id !== submissionId));
   };
 
   const handleSelectFrame = async (vid: string, fid: number) => {
@@ -320,12 +483,12 @@ export default function App() {
     });
 
     if (hideDuplicates) {
-      const seen = new Set<string>();
+      const seenFramesByVideo = new Map<string, number[]>();
       list = list.filter((c) => {
-        if (seen.has(c.video_id)) {
-          return false;
-        }
-        seen.add(c.video_id);
+        const frames = seenFramesByVideo.get(c.video_id) ?? [];
+        if (frames.some((frameId) => Math.abs(frameId - c.frame_id) <= 25)) return false;
+        frames.push(c.frame_id);
+        seenFramesByVideo.set(c.video_id, frames);
         return true;
       });
     }
@@ -342,6 +505,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans">
+      <a href="#main-content" className="sr-only z-[100] rounded bg-white p-2 focus:not-sr-only focus:fixed focus:left-2 focus:top-2">Chuyển đến nội dung chính</a>
       {/* Header */}
       <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between sticky top-0 z-40">
         <div className="flex items-center gap-3">
@@ -354,8 +518,8 @@ export default function App() {
 
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 text-xs text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full font-medium">
-            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-            <span>Backend connected</span>
+            <span className={`h-2 w-2 rounded-full ${isBackendUnavailable ? 'bg-rose-500' : isBackendDegraded ? 'bg-amber-500' : backendHealth ? 'bg-emerald-500' : 'bg-amber-400'}`}></span>
+            <span>{isBackendUnavailable ? 'Backend offline' : isBackendDegraded ? 'Backend degraded' : backendHealth ? 'Backend ready' : 'Checking backend'}</span>
           </div>
 
           <Button onClick={() => setIsSubmissionOpen(!isSubmissionOpen)} variant="secondary" size="sm">
@@ -367,14 +531,15 @@ export default function App() {
             )}
           </Button>
 
-          <Button onClick={() => setIsDebugOpen(!isDebugOpen)} variant="ghost" size="sm">
-            Debug Drawer (D)
+          <Button onClick={() => setIsHistoryOpen(true)} variant="secondary" size="sm">
+            <Clock3 className="mr-1 h-4 w-4" /> Lịch sử
           </Button>
+
         </div>
       </header>
 
       {/* Main Container Layout */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-6 space-y-6">
+      <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto p-6 space-y-6">
         {/* Search & Query Bar Section */}
         <QueryBar
           query={query}
@@ -383,11 +548,9 @@ export default function App() {
           setTaskType={setTaskType}
           mode={mode}
           setMode={setMode}
-          onSearch={handleExecuteSearch}
+          onSearch={() => void handleExecuteSearch()}
           isLoading={isLoading}
           currentState={currentStateRecord?.state || 'IDLE'}
-          engineTraces={currentStateRecord?.engine_traces}
-          searchStrategy={currentStateRecord?.parsed_query?.search_strategy}
           workflowStartedAt={currentStateRecord?.created_at}
           workflowCompletedAt={currentStateRecord?.search_completed_at}
           retrievalDurationMs={currentStateRecord?.search_duration_ms}
@@ -396,10 +559,28 @@ export default function App() {
           setTopKSettings={setTopKSettings}
         />
 
+        <TraceDrawer
+          isOpen={isDebugOpen}
+          onToggle={() => setIsDebugOpen((isOpen) => !isOpen)}
+          traceData={traceData || null}
+        />
+
         {searchError && (
           <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
             <span>{searchError}</span>
-            <Button size="sm" variant="secondary" onClick={handleExecuteSearch} disabled={isLoading}>Thử lại</Button>
+            <Button size="sm" variant="secondary" onClick={() => void handleExecuteSearch()} disabled={isLoading}>Thử lại</Button>
+          </div>
+        )}
+
+        {historyResultMessage && (
+          <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            {historyResultMessage}
+          </div>
+        )}
+
+        {currentStateRecord?.state === 'COMPLETED_WITH_ERRORS' && (
+          <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            Hoàn tất với một số engine bị lỗi. Mở Debug & Runtime để xem nguồn dữ liệu đã fallback.
           </div>
         )}
 
@@ -416,9 +597,16 @@ export default function App() {
         {qaResult && (
           <QAPanel
             qaResult={qaResult}
-            onAcceptCandidate={() => {
-              const cand = candidates.find((c) => c.frame_id === qaResult.frame_id);
-              if (cand) handleAcceptCandidate(cand);
+            question={currentStateRecord?.parsed_query?.question || query}
+            onAcceptAnswer={(answer, videoId, frameId) => {
+              addSubmission({
+                submission_id: `QA:${videoId}:${frameId}:${answer}`,
+                task_type: 'QA',
+                video_id: videoId,
+                frame_id: frameId,
+                answer,
+              });
+              setIsSubmissionOpen(true);
             }}
           />
         )}
@@ -428,12 +616,20 @@ export default function App() {
             result={trakeResult}
             candidates={candidates}
             onSelectCandidate={(cand) => setSelectedCandidate(cand)}
-            onAddCandidateToSubmission={(cand) => handleAcceptCandidate(cand)}
+            onAddSequenceToSubmission={(resultToSubmit) => {
+              addSubmission({
+                submission_id: `TRAKE:${resultToSubmit.video_id}:${resultToSubmit.frame_ids.join(':')}`,
+                task_type: 'TRAKE',
+                video_id: resultToSubmit.video_id,
+                frame_ids: resultToSubmit.frame_ids,
+              });
+              setIsSubmissionOpen(true);
+            }}
           />
         )}
 
         {/* Results Area */}
-        {candidates.length > 0 ? (
+        {taskType !== 'TRAKE' && (candidates.length > 0 ? (
           <div className="space-y-4">
             <ResultToolbar
               totalResults={filteredCandidates.length}
@@ -449,7 +645,7 @@ export default function App() {
               candidates={filteredCandidates}
               selectedCandidate={selectedCandidate}
               onSelectCandidate={(cand) => setSelectedCandidate(cand)}
-              onAcceptCandidate={handleAcceptCandidate}
+              onAcceptCandidate={taskType === 'KIS' ? handleAcceptCandidate : undefined}
               onRejectCandidate={handleRejectCandidate}
               acceptedIds={acceptedCandidateIds}
               rejectedIds={rejectedCandidateIds}
@@ -468,11 +664,11 @@ export default function App() {
               ]}
               onSelectSuggestion={(s) => {
                 setQuery(s);
-                handleExecuteSearch();
+                void handleExecuteSearch(s);
               }}
             />
           )
-        )}
+        ))}
 
         {/* Candidate Detail Modal / Drawer Panel */}
         {selectedCandidate && (
@@ -480,7 +676,7 @@ export default function App() {
             candidate={selectedCandidate}
             onClose={() => setSelectedCandidate(null)}
             onSelectFrame={handleSelectFrame}
-            onAddToSubmission={handleAcceptCandidate}
+            onAddToSubmission={taskType === 'KIS' ? handleAcceptCandidate : undefined}
             isSubmitted={acceptedCandidateIds.includes(selectedCandidate.candidate_id)}
           />
         )}
@@ -491,21 +687,42 @@ export default function App() {
         isOpen={isSubmissionOpen}
         onClose={() => setIsSubmissionOpen(false)}
         submissionList={submissionList}
-        onRemoveCandidate={(cand: Candidate) => {
-          setSubmissionList(submissionList.filter((c) => c.candidate_id !== cand.candidate_id));
-          setAcceptedCandidateIds(acceptedCandidateIds.filter((id) => id !== cand.candidate_id));
-        }}
+        onRemove={removeSubmission}
         onClearAll={() => {
           setSubmissionList([]);
           setAcceptedCandidateIds([]);
         }}
       />
 
-      {/* Debug & Query Trace Drawer */}
-      <TraceDrawer
-        isOpen={isDebugOpen}
-        onClose={() => setIsDebugOpen(false)}
-        traceData={traceData || null}
+      <QueryHistoryDrawer
+        isOpen={isHistoryOpen}
+        records={queryHistory}
+        isLoading={isHistoryLoading}
+        onClose={() => setIsHistoryOpen(false)}
+        onSelect={async (record) => {
+          setSearchError(null);
+          setHistoryResultMessage(null);
+          setCandidates([]);
+          setQaResult(null);
+          setTrakeResult(null);
+          setSubmissionList([]);
+          setAcceptedCandidateIds([]);
+          setRejectedCandidateIds([]);
+          setQuery(record.raw_query);
+          setTaskType(record.task_type ?? record.parsed_query?.task_type ?? 'KIS');
+          setCurrentStateRecord(record);
+          setQueryIdInUrl(record.query_id);
+          setIsHistoryOpen(false);
+          if (record.has_workflow_result === false) {
+            setHistoryResultMessage(
+              'Truy vấn lịch sử này được tạo trước khi hệ thống lưu output workflow, nên không có Result Cards để khôi phục.'
+            );
+            return;
+          }
+          if (record.state === 'COMPLETED' || record.state === 'COMPLETED_WITH_ERRORS') {
+            await recoverWorkflowResult(record, true, true);
+          }
+        }}
       />
     </div>
   );

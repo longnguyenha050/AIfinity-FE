@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { SurroundingFrames } from './SurroundingFrames';
 
 vi.mock('../../api/client', () => ({
+  withFreshKeyframeImageUrl: (url: string) => url,
   api: {
     getKeyframeNeighbors: vi.fn().mockResolvedValue({
       current: {

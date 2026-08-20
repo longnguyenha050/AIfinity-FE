@@ -1,148 +1,137 @@
-import React from 'react';
-import { Candidate } from '../../api/types';
+import { Download, Trash2, X } from 'lucide-react';
+import { SubmissionEntry, TaskType } from '../../api/types';
 import { Button } from '../../components/Button';
-import { Trash2, Download, X } from 'lucide-react';
 
 export interface SubmissionTrayProps {
   isOpen?: boolean;
   onClose?: () => void;
-  submissionList: Candidate[];
-  onRemoveCandidate?: (cand: Candidate) => void;
-  onRemove?: (candidateId: string) => void;
+  submissionList: SubmissionEntry[];
+  onRemove?: (submissionId: string) => void;
   onClearAll?: () => void;
-  onClear?: () => void;
-  onReorder?: (newList: Candidate[]) => void;
 }
 
-export const SubmissionTray: React.FC<SubmissionTrayProps> = ({
+const escapeCsvCell = (value: string | number) => {
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+
+export const buildSubmissionCsv = (taskType: TaskType, entries: SubmissionEntry[]) => {
+  let rows: Array<Array<string | number>>;
+  if (taskType === 'KIS') {
+    const taskEntries = entries.filter(
+      (entry): entry is Extract<SubmissionEntry, { task_type: 'KIS' }> => entry.task_type === 'KIS'
+    );
+    rows = taskEntries.map((entry) => [entry.video_id, entry.frame_id]);
+  } else if (taskType === 'QA') {
+    const taskEntries = entries.filter(
+      (entry): entry is Extract<SubmissionEntry, { task_type: 'QA' }> => entry.task_type === 'QA'
+    );
+    rows = taskEntries.map((entry) => [entry.video_id, entry.frame_id, entry.answer]);
+  } else {
+    const taskEntries = entries.filter(
+      (entry): entry is Extract<SubmissionEntry, { task_type: 'TRAKE' }> => entry.task_type === 'TRAKE'
+    );
+    rows = taskEntries.map((entry) => [entry.video_id, ...entry.frame_ids]);
+  }
+  if (rows.length === 0) return null;
+
+  // The preliminary-round specification defines every line as one answer;
+  // there is no header row in <video_id>,<frame_id...>[,<answer>] format.
+  return rows.map((row) => row.map(escapeCsvCell).join(',')).join('\n');
+};
+
+const downloadCsv = (taskType: TaskType, entries: SubmissionEntry[]) => {
+  const csv = buildSubmissionCsv(taskType, entries);
+  if (csv === null) return;
+
+  const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `aic2026_${taskType.toLowerCase()}_submission.csv`;
+  anchor.click();
+  URL.revokeObjectURL(url);
+};
+
+const describeEntry = (entry: SubmissionEntry) => {
+  if (entry.task_type === 'TRAKE') return entry.frame_ids.join(', ');
+  if (entry.task_type === 'QA') return `Frame ${entry.frame_id} · ${entry.answer}`;
+  return `Frame ${entry.frame_id}`;
+};
+
+export const SubmissionTray = ({
   isOpen = true,
   onClose,
   submissionList,
-  onRemoveCandidate,
   onRemove,
   onClearAll,
-  onClear,
-}) => {
+}: SubmissionTrayProps) => {
   if (!isOpen) return null;
-
-  const handleRemoveItem = (cand: Candidate) => {
-    if (onRemoveCandidate) onRemoveCandidate(cand);
-    if (onRemove) onRemove(cand.candidate_id);
-  };
-
-  const handleClearItems = () => {
-    if (onClearAll) onClearAll();
-    if (onClear) onClear();
-  };
-
-  const exportCSV = () => {
-    const header = 'video_id,frame_id,timestamp,score\n';
-    const rows = submissionList
-      .map((c) => `${c.video_id},${c.frame_id},${(c.timestamp ?? 0).toFixed(2)},${(c.final_score ?? c.score).toFixed(3)}`)
-      .join('\n');
-    const blob = new Blob([header + rows], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `aic2026_submission_${Date.now()}.csv`;
-    a.click();
-  };
-
-  const exportJSON = () => {
-    const data = submissionList.map((c, idx) => ({
-      submission_id: idx + 1,
-      video_id: c.video_id,
-      frame_id: c.frame_id,
-      timestamp: c.timestamp,
-      score: c.final_score ?? c.score,
-    }));
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `aic2026_submission_${Date.now()}.json`;
-    a.click();
-  };
+  const availableTasks = (['KIS', 'QA', 'TRAKE'] as const).filter((task) =>
+    submissionList.some((entry) => entry.task_type === task)
+  );
 
   return (
-    <div className="fixed inset-y-0 right-0 z-50 w-full max-w-md bg-white border-l border-slate-200 shadow-2xl flex flex-col">
-      {/* Header */}
-      <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+    <aside className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col overscroll-contain border-l border-slate-200 bg-white shadow-2xl" aria-label="Submission tray" role="dialog" aria-modal="true">
+      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 p-4">
         <div className="flex items-center gap-2">
-          <h3 className="font-semibold text-slate-900 text-sm">Submission Tray</h3>
-          <span className="bg-blue-100 text-blue-700 font-semibold px-2 py-0.5 rounded-full text-xs">
-            {submissionList.length} items
+          <h3 className="text-sm font-semibold text-slate-900">Submission Tray</h3>
+          <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700">
+            {submissionList.length}/100
           </span>
         </div>
         <div className="flex items-center gap-2">
-          {submissionList.length > 0 && (
+          {submissionList.length > 0 ? (
             <button
-              onClick={handleClearItems}
-              className="text-slate-400 hover:text-red-600 transition-colors p-1"
-              title="Clear all"
+              onClick={() => {
+                if (window.confirm('Xóa toàn bộ câu trả lời của truy vấn hiện tại?')) onClearAll?.();
+              }}
+              className="p-1 text-slate-400 transition-colors hover:text-red-600"
+              title="Xóa tất cả"
+              aria-label="Xóa tất cả câu trả lời"
             >
-              <Trash2 className="w-4 h-4" />
+              <Trash2 className="h-4 w-4" />
             </button>
-          )}
-          {onClose && (
-            <button onClick={onClose} className="text-slate-400 hover:text-slate-600 p-1">
-              <X className="w-5 h-5" />
+          ) : null}
+          {onClose ? (
+            <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600" aria-label="Đóng submission tray">
+              <X className="h-5 w-5" />
             </button>
-          )}
+          ) : null}
         </div>
       </div>
 
-      {/* Content Body */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+      <div className="flex-1 space-y-3 overflow-y-auto p-4">
         {submissionList.length === 0 ? (
-          <div className="py-12 text-center text-slate-400">
-            <p className="text-xs">Chưa có candidate nào được chọn vào danh sách nộp bài.</p>
-          </div>
+          <p className="py-12 text-center text-xs text-slate-400">Chưa có câu trả lời nào. Tối đa 100 câu trả lời cho mỗi truy vấn.</p>
         ) : (
-          submissionList.map((cand, idx) => (
-            <div
-              key={cand.candidate_id}
-              className="p-3 bg-white border border-slate-200 rounded-lg flex items-center justify-between gap-3 shadow-xs hover:border-slate-300"
-            >
-              <div className="flex items-center gap-3">
-                <span className="w-5 h-5 rounded-full bg-slate-100 text-slate-600 font-mono text-[10px] flex items-center justify-center font-bold">
-                  {idx + 1}
+          submissionList.map((entry, index) => (
+            <div key={entry.submission_id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-100 font-mono text-[10px] font-bold text-slate-600">
+                  {index + 1}
                 </span>
-                <div className="font-mono text-xs">
-                  <div className="font-semibold text-slate-900">{cand.video_id}</div>
-                  <div className="text-slate-500 text-[11px]">
-                    Frame #{cand.frame_id} ({(cand.timestamp ?? 0).toFixed(1)}s)
-                  </div>
+                <div className="min-w-0 text-xs">
+                  <div className="font-semibold text-slate-900">{entry.task_type} · {entry.video_id}</div>
+                  <div className="truncate font-mono text-[11px] text-slate-500">{describeEntry(entry)}</div>
                 </div>
               </div>
-
-              <div className="flex items-center gap-2">
-                <span className="font-mono font-bold text-xs text-blue-600">
-                  {((cand.final_score ?? cand.score) * 100).toFixed(0)}%
-                </span>
-                <button
-                  onClick={() => handleRemoveItem(cand)}
-                  className="text-slate-400 hover:text-red-600 p-1 rounded"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <button onClick={() => onRemove?.(entry.submission_id)} className="rounded p-1 text-slate-400 hover:text-red-600" aria-label={`Xóa câu trả lời ${index + 1}`}>
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
             </div>
           ))
         )}
       </div>
 
-      {/* Footer Export Actions */}
-      {submissionList.length > 0 && (
-        <div className="p-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
-          <Button size="xs" variant="secondary" onClick={exportCSV}>
-            <Download className="w-3.5 h-3.5 mr-1" /> Export CSV
-          </Button>
-          <Button size="xs" variant="primary" onClick={exportJSON}>
-            <Download className="w-3.5 h-3.5 mr-1" /> Export JSON
-          </Button>
+      {availableTasks.length > 0 ? (
+        <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-slate-50 p-4">
+          {availableTasks.map((task) => (
+            <Button key={task} size="xs" variant="primary" onClick={() => downloadCsv(task, submissionList)}>
+              <Download className="mr-1 h-3.5 w-3.5" /> Export {task} CSV
+            </Button>
+          ))}
         </div>
-      )}
-    </div>
+      ) : null}
+    </aside>
   );
 };

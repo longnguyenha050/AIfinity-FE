@@ -39,7 +39,7 @@ describe('ResultsGrid Component', () => {
     const image = screen.getByRole('img');
     expect(image).toHaveAttribute(
       'src',
-      '/api/v1/keyframes/L01_V001/100/image'
+      '/api/v1/keyframes/L01_V001/100/image?image_revision=20260820'
     );
     fireEvent.error(image);
     expect(screen.getByText('Không tải được frame')).toBeInTheDocument();

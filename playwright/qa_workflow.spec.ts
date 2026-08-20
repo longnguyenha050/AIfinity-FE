@@ -1,8 +1,10 @@
 import { test, expect } from '@playwright/test';
+import { mockWorkflowApi } from './mockApi';
 
 test.describe('AIC 2026 - QA (Question Answering) Workflow', () => {
   test('executes QA task search and displays answer panel', async ({ page }) => {
-    await page.goto('http://127.0.0.1:3000');
+    await mockWorkflowApi(page, 'QA');
+    await page.goto('/');
 
     // Select QA Task
     await page.click('button:has-text("QA")');
@@ -14,7 +16,7 @@ test.describe('AIC 2026 - QA (Question Answering) Workflow', () => {
     // Execute search
     await page.click('button:has-text("Tìm kiếm")');
 
-    // Verify workspace active
-    await expect(page.locator('body')).toBeVisible();
+    await expect(page.getByRole('textbox').nth(1)).toHaveValue('màu xanh');
+    await expect(page.getByText('Visual QA')).toBeVisible();
   });
 });

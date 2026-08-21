@@ -28,6 +28,9 @@ import { EmptyState } from './components/EmptyState';
 import { Button } from './components/Button';
 import { Clock3, Search } from 'lucide-react';
 import type { TopKSettings } from './features/search/QueryBar';
+import { Sidebar, type PageType } from './components/Sidebar';
+import { InspectionPage } from './features/inspection/InspectionPage';
+import { HistoryPage } from './features/history/HistoryPage';
 
 const setQueryIdInUrl = (queryId: string | null) => {
   const url = new URL(window.location.href);
@@ -37,6 +40,8 @@ const setQueryIdInUrl = (queryId: string | null) => {
 };
 
 export default function App() {
+  const [activePage, setActivePage] = useState<PageType>('query');
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [query, setQuery] = useState('Người đàn ông mặc áo đỏ đang đạp xe');
   const [taskType, setTaskType] = useState<TaskType>('KIS');
   const [mode, setMode] = useState<'auto' | 'review'>('auto');
@@ -504,7 +509,14 @@ export default function App() {
   }, [candidates, selectedEngineFilter, hideDuplicates, sortBy]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans">
+    <div className="min-h-screen flex bg-slate-50 text-slate-900 font-sans">
+      <Sidebar
+        activePage={activePage}
+        onChangePage={setActivePage}
+        isCollapsed={isSidebarCollapsed}
+        onToggleCollapse={() => setIsSidebarCollapsed((collapsed) => !collapsed)}
+      />
+      <div className="flex-1 flex flex-col min-w-0">
       <a href="#main-content" className="sr-only z-[100] rounded bg-white p-2 focus:not-sr-only focus:fixed focus:left-2 focus:top-2">Chuyển đến nội dung chính</a>
       {/* Header */}
       <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between sticky top-0 z-40">
@@ -512,7 +524,9 @@ export default function App() {
           <h1 className="font-semibold text-base text-slate-900 tracking-tight flex items-center gap-2">
             <span>AIC 2026</span>
             <span className="text-slate-300 font-normal">·</span>
-            <span className="text-slate-600 font-normal text-sm">Video Retrieval</span>
+            <span className="text-slate-600 font-normal text-sm">
+              {activePage === 'query' ? 'Video Retrieval' : activePage === 'inspection' ? 'Inspection' : 'History'}
+            </span>
           </h1>
         </div>
 
@@ -540,6 +554,7 @@ export default function App() {
 
       {/* Main Container Layout */}
       <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto p-6 space-y-6">
+        {activePage === 'query' && <>
         {/* Search & Query Bar Section */}
         <QueryBar
           query={query}
@@ -680,6 +695,10 @@ export default function App() {
             isSubmitted={acceptedCandidateIds.includes(selectedCandidate.candidate_id)}
           />
         )}
+        </>}
+
+        {activePage === 'inspection' && <InspectionPage />}
+        {activePage === 'history' && <HistoryPage />}
       </main>
 
       {/* Slide-over Submission Drawer */}
@@ -724,6 +743,7 @@ export default function App() {
           }
         }}
       />
+      </div>
     </div>
   );
 }

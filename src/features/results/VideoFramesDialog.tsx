@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useRef } from 'react';
 import { Clock3, X } from 'lucide-react';
-import type { Candidate } from '../../api/types';
+import type { Candidate, SubmissionBlock, TaskType } from '../../api/types';
 import { lockBodyScroll } from '../../utils/scrollLock';
 import type { VideoResultGroup } from './groupCandidatesByVideo';
 import { ResultCard } from './ResultCard';
@@ -17,6 +17,9 @@ interface VideoFramesDialogProps {
   onRejectCandidate?: (candidate: Candidate) => void;
   isDebugMode?: boolean;
   queryId?: string | null;
+  onAddSubmissionBlock?: (block: Omit<SubmissionBlock, 'id'>) => void;
+  taskType?: TaskType;
+  qaAnswer?: string;
 }
 
 export const VideoFramesDialog: React.FC<VideoFramesDialogProps> = memo(({
@@ -30,6 +33,9 @@ export const VideoFramesDialog: React.FC<VideoFramesDialogProps> = memo(({
   onRejectCandidate,
   isDebugMode = false,
   queryId = null,
+  onAddSubmissionBlock,
+  taskType = 'KIS',
+  qaAnswer,
 }) => {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -126,6 +132,10 @@ export const VideoFramesDialog: React.FC<VideoFramesDialogProps> = memo(({
               queryId={queryId}
               videoId={group.videoId}
               isEnabled={Boolean(group.frames.length)}
+              onSelectCandidate={handleFrameSelect}
+              onAddSubmissionBlock={onAddSubmissionBlock}
+              taskType={taskType}
+              qaAnswer={qaAnswer}
             />
           )}
         </div>

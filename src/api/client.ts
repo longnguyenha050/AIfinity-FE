@@ -1,4 +1,5 @@
 import {
+  FpsMap,
   KeyframeDetail,
   KeyframeNeighborsResponse,
   ParsedQuery,
@@ -137,4 +138,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(data),
     }),
+
+  // Fps map (full, ~200KB; fetch once and cache)
+  getFpsMap: (): Promise<FpsMap> =>
+    request<FpsMap>(`/fps-map`),
 };

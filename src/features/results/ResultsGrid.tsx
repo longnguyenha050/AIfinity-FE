@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Candidate } from '../../api/types';
+import { Candidate, SubmissionBlock, TaskType } from '../../api/types';
 import { groupCandidatesByVideo } from './groupCandidatesByVideo';
 import { VideoFramesDialog } from './VideoFramesDialog';
 import { VideoResultCard } from './VideoResultCard';
@@ -17,8 +17,10 @@ export interface ResultsGridProps {
   density?: 'comfortable' | 'compact';
   isDebugMode?: boolean;
   queryId?: string | null;
+  onAddSubmissionBlock?: (block: Omit<SubmissionBlock, 'id'>) => void;
+  taskType?: TaskType;
+  qaAnswer?: string;
 }
-
 export const ResultsGrid: React.FC<ResultsGridProps> = ({
   candidates,
   selectedCandidate,
@@ -31,6 +33,9 @@ export const ResultsGrid: React.FC<ResultsGridProps> = ({
   rejectedIds = [],
   isDebugMode = false,
   queryId = null,
+  onAddSubmissionBlock,
+  taskType = 'KIS',
+  qaAnswer,
 }) => {
   const activeAccepted = acceptedIds.length > 0 ? acceptedIds : acceptedCandidates;
   const activeRejected = rejectedIds.length > 0 ? rejectedIds : rejectedCandidates;
@@ -90,6 +95,9 @@ export const ResultsGrid: React.FC<ResultsGridProps> = ({
           onRejectCandidate={onRejectCandidate}
           isDebugMode={isDebugMode}
           queryId={queryId}
+          onAddSubmissionBlock={onAddSubmissionBlock}
+          taskType={taskType}
+          qaAnswer={qaAnswer}
         />
       ) : null}
     </div>

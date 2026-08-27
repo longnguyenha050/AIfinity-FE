@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api/client';
 import {
   Candidate,
+  FpsMap,
   KISCandidate,
   KeyframeDetail,
   Language,
@@ -10,11 +11,12 @@ import {
   QueryRequest,
   RerankMode,
   QueryStateRecord,
+  SubmissionBlock,
   TaskType,
   TRAKEResult,
   WorkflowResult,
-  SubmissionEntry,
 } from './api/types';
+import { flattenSubmissionBlocks } from './features/submission/submissionBlocks';
 import { useBackendHealth, useQueryHistory, useQueryTrace } from './hooks/useSearchApi';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { QueryBar } from './features/search/QueryBar';
@@ -70,10 +72,19 @@ export default function App() {
   const [trakeResult, setTrakeResult] = useState<TRAKEResult | null>(null);
 
   const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(null);
-  const [submissionList, setSubmissionList] = useState<SubmissionEntry[]>([]);
+  const [submissionBlocks, setSubmissionBlocks] = useState<SubmissionBlock[]>([]);
+  const [fpsMap, setFpsMap] = useState<FpsMap | null>(null);
   const [acceptedCandidateIds, setAcceptedCandidateIds] = useState<string[]>([]);
   const [rejectedCandidateIds, setRejectedCandidateIds] = useState<string[]>([]);
 
+  useEffect(() => {
+    void api.getFpsMap().then(setFpsMap).catch(() => {});
+  }, []);
+
+  const submissionList = useMemo(
+    () => flattenSubmissionBlocks(submissionBlocks, fpsMap),
+    [submissionBlocks, fpsMap]
+  );
   // Filtering & Sorting State
   const [sortBy, setSortBy] = useState<'final_score' | 'fused_score' | 'llm_score' | 'vlm_score' | 'rank'>('final_score');
   const [selectedEngineFilter, setSelectedEngineFilter] = useState<string>('all');
@@ -214,7 +225,7 @@ export default function App() {
     setHistoryResultMessage(null);
     // Submission is a ranked shortlist by default. Users can remove weak
     // hypotheses from the tray instead of manually adding every result.
-    setSubmissionList([]);
+    setSubmissionBlocks([]);
     setAcceptedCandidateIds([]);
     setRejectedCandidateIds([]);
     if (result.task_type === 'KIS') {
@@ -250,14 +261,9 @@ export default function App() {
         },
       }));
       setCandidates(mapped);
-      const preselected = mapped.slice(0, 100);
-      setSubmissionList(preselected.map((candidate) => ({
-        submission_id: `KIS:${candidate.video_id}:${candidate.frame_id}`,
-        task_type: 'KIS' as const,
-        video_id: candidate.video_id,
-        frame_id: candidate.frame_id,
-      })));
-      setAcceptedCandidateIds(preselected.map((candidate) => candidate.candidate_id));
+      // Submission tray is NOT auto-populated: users add entries manually
+      // (accept buttons or the frame-window generator) so the 100-slot budget
+      // stays under their control.
     } else if (result.task_type === 'QA') {
       const evidence = getQAEvidencePresentation(result.evidence_mode);
       setQaResult(result);
@@ -283,11 +289,12 @@ export default function App() {
         },
       ];
       setCandidates(mapped);
-      setSubmissionList([{
-        submission_id: `QA:${result.video_id}:${result.frame_id}:${result.answer}`,
+      setSubmissionBlocks([{
+        id: 'qa_auto',
         task_type: 'QA',
         video_id: result.video_id,
-        frame_id: result.frame_id,
+        start_frame: result.frame_id,
+        k: 1,
         answer: result.answer,
       }]);
       setAcceptedCandidateIds([mapped[0].candidate_id]);
@@ -307,10 +314,12 @@ export default function App() {
       }));
       setCandidates(mapped);
       if (result.frame_ids.length > 0) {
-        setSubmissionList([{
-          submission_id: `TRAKE:${result.video_id}:${result.frame_ids.join(':')}`,
+        setSubmissionBlocks([{
+          id: 'trake_auto',
           task_type: 'TRAKE',
           video_id: result.video_id,
+          start_frame: result.frame_ids[0] ?? 0,
+          k: 1,
           frame_ids: result.frame_ids,
         }]);
         setAcceptedCandidateIds(mapped.map((candidate) => candidate.candidate_id));
@@ -384,7 +393,7 @@ export default function App() {
     setTrakeResult(null);
     setSelectedCandidate(null);
     setCandidates([]);
-    setSubmissionList([]);
+    setSubmissionBlocks([]);
     setAcceptedCandidateIds([]);
     setRejectedCandidateIds([]);
 
@@ -475,42 +484,72 @@ export default function App() {
     setSelectedCandidate(null);
     setSearchError(null);
     setHistoryResultMessage(null);
-    setSubmissionList([]);
+    setSubmissionBlocks([]);
     setAcceptedCandidateIds([]);
     setRejectedCandidateIds([]);
     recoveredResultIds.current.clear();
     setQueryIdInUrl(null);
   };
 
-  const addSubmission = (entry: SubmissionEntry) => {
-    setSubmissionList((current) => {
-      if (current.some((item) => item.submission_id === entry.submission_id)) return current;
-      return current.length >= 100 ? current : [...current, entry];
+  const addSubmissionBlock = useCallback((block: Omit<SubmissionBlock, 'id'>) => {
+    setSubmissionBlocks((current) => {
+      const newBlock: SubmissionBlock = {
+        ...block,
+        id: `block_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      };
+      return [...current, newBlock];
     });
-  };
+    setIsSubmissionOpen(true);
+  }, []);
+
+  const updateSubmissionBlock = useCallback((id: string, patch: Partial<SubmissionBlock>) => {
+    setSubmissionBlocks((current) =>
+      current.map((b) => (b.id === id ? { ...b, ...patch } : b))
+    );
+  }, []);
+
+  const removeSubmissionBlock = useCallback((id: string) => {
+    setSubmissionBlocks((current) => current.filter((b) => b.id !== id));
+  }, []);
+
+  const moveSubmissionBlock = useCallback((index: number, delta: -1 | 1) => {
+    setSubmissionBlocks((current) => {
+      const target = index + delta;
+      if (target < 0 || target >= current.length) return current;
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }, []);
+
+  const clearAllSubmissionBlocks = useCallback(() => {
+    setSubmissionBlocks([]);
+    setAcceptedCandidateIds([]);
+  }, []);
 
   const handleAcceptCandidate = (cand: Candidate) => {
     if (taskType === 'QA' && qaResult) {
-      addSubmission({
-        submission_id: `QA:${qaResult.video_id}:${qaResult.frame_id}:${qaResult.answer}`,
+      addSubmissionBlock({
         task_type: 'QA',
         video_id: qaResult.video_id,
-        frame_id: qaResult.frame_id,
+        start_frame: qaResult.frame_id,
+        k: 1,
         answer: qaResult.answer,
       });
     } else if (taskType === 'TRAKE' && trakeResult) {
-      addSubmission({
-        submission_id: `TRAKE:${trakeResult.video_id}:${trakeResult.frame_ids.join(':')}`,
+      addSubmissionBlock({
         task_type: 'TRAKE',
         video_id: trakeResult.video_id,
+        start_frame: trakeResult.frame_ids[0] ?? 0,
+        k: 1,
         frame_ids: trakeResult.frame_ids,
       });
     } else {
-      addSubmission({
-        submission_id: `KIS:${cand.video_id}:${cand.frame_id}`,
+      addSubmissionBlock({
         task_type: 'KIS',
         video_id: cand.video_id,
-        frame_id: cand.frame_id,
+        start_frame: cand.frame_id,
+        k: 20,
       });
     }
     setAcceptedCandidateIds((current) =>
@@ -524,24 +563,6 @@ export default function App() {
       current.includes(cand.candidate_id) ? current : [...current, cand.candidate_id]
     );
     setAcceptedCandidateIds((current) => current.filter((id) => id !== cand.candidate_id));
-    setSubmissionList((current) =>
-      current.filter((entry) => {
-        if (entry.video_id !== cand.video_id) return true;
-        if (entry.task_type === 'TRAKE') return !entry.frame_ids.includes(cand.frame_id);
-        return entry.frame_id !== cand.frame_id;
-      })
-    );
-  };
-
-  const removeSubmission = (submissionId: string) => {
-    const removed = submissionList.find((entry) => entry.submission_id === submissionId);
-    if (removed) {
-      const removedCandidateIds = removed.task_type === 'TRAKE'
-        ? removed.frame_ids.map((frameId) => `cand_${removed.video_id}_${frameId}`)
-        : [`cand_${removed.video_id}_${removed.frame_id}`];
-      setAcceptedCandidateIds((ids) => ids.filter((id) => !removedCandidateIds.includes(id)));
-    }
-    setSubmissionList((current) => current.filter((entry) => entry.submission_id !== submissionId));
   };
 
   const handleSelectFrame = async (vid: string, fid: number, detail?: KeyframeDetail) => {
@@ -758,14 +779,13 @@ export default function App() {
             qaResult={qaResult}
             question={currentStateRecord?.parsed_query?.question || query}
             onAcceptAnswer={(answer, videoId, frameId) => {
-              addSubmission({
-                submission_id: `QA:${videoId}:${frameId}:${answer}`,
+              addSubmissionBlock({
                 task_type: 'QA',
                 video_id: videoId,
-                frame_id: frameId,
+                start_frame: frameId,
+                k: 1,
                 answer,
               });
-              setIsSubmissionOpen(true);
             }}
           />
         )}
@@ -776,13 +796,13 @@ export default function App() {
             candidates={candidates}
             onSelectCandidate={(cand) => setSelectedCandidate(cand)}
             onAddSequenceToSubmission={(resultToSubmit) => {
-              addSubmission({
-                submission_id: `TRAKE:${resultToSubmit.video_id}:${resultToSubmit.frame_ids.join(':')}`,
+              addSubmissionBlock({
                 task_type: 'TRAKE',
                 video_id: resultToSubmit.video_id,
+                start_frame: resultToSubmit.frame_ids[0] ?? 0,
+                k: 1,
                 frame_ids: resultToSubmit.frame_ids,
               });
-              setIsSubmissionOpen(true);
             }}
           />
         )}
@@ -809,6 +829,9 @@ export default function App() {
               acceptedIds={acceptedCandidateIds}
               rejectedIds={rejectedCandidateIds}
               queryId={currentStateRecord?.query_id ?? null}
+              onAddSubmissionBlock={addSubmissionBlock}
+              taskType={taskType}
+              qaAnswer={qaResult?.answer}
             />
           </div>
         ) : (
@@ -837,6 +860,9 @@ export default function App() {
             onClose={() => setSelectedCandidate(null)}
             onSelectFrame={handleSelectFrame}
             onAddToSubmission={taskType === 'KIS' ? handleAcceptCandidate : undefined}
+            onAddSubmissionBlock={addSubmissionBlock}
+            taskType={taskType}
+            qaAnswer={qaResult?.answer}
             isSubmitted={acceptedCandidateIds.includes(selectedCandidate.candidate_id)}
             onPrevCandidate={handlePrevCandidate}
             onNextCandidate={handleNextCandidate}
@@ -850,12 +876,15 @@ export default function App() {
       <SubmissionTray
         isOpen={isSubmissionOpen}
         onClose={() => setIsSubmissionOpen(false)}
+        blocks={submissionBlocks}
         submissionList={submissionList}
-        onRemove={removeSubmission}
-        onClearAll={() => {
-          setSubmissionList([]);
-          setAcceptedCandidateIds([]);
-        }}
+        fpsMap={fpsMap}
+        onUpdateBlock={updateSubmissionBlock}
+        onRemoveBlock={removeSubmissionBlock}
+        onMoveBlock={moveSubmissionBlock}
+        onClearAll={clearAllSubmissionBlocks}
+        onAddBlock={addSubmissionBlock}
+        taskType={taskType}
       />
 
       <QueryHistoryDrawer
@@ -869,7 +898,7 @@ export default function App() {
           setCandidates([]);
           setQaResult(null);
           setTrakeResult(null);
-          setSubmissionList([]);
+          setSubmissionBlocks([]);
           setAcceptedCandidateIds([]);
           setRejectedCandidateIds([]);
           setQuery(record.raw_query);

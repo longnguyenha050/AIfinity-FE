@@ -1,7 +1,7 @@
-import React, { memo, useCallback, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, LoaderCircle, Search, AlertCircle } from 'lucide-react';
 import { api } from '../../api/client';
-import type { Candidate, KISCandidate, VideoScopedResult } from '../../api/types';
+import type { Candidate, KISCandidate, SubmissionBlock, TaskType, VideoScopedResult } from '../../api/types';
 import { ResultCard } from './ResultCard';
 
 interface ScopedResultsPanelProps {
@@ -9,6 +9,10 @@ interface ScopedResultsPanelProps {
   videoId: string;
   /** Disable the deep-retrieve action when the parent query cannot run it. */
   isEnabled?: boolean;
+  onSelectCandidate?: (candidate: Candidate) => void;
+  onAddSubmissionBlock?: (block: Omit<SubmissionBlock, 'id'>) => void;
+  taskType?: TaskType;
+  qaAnswer?: string;
 }
 
 const toCandidate = (c: KISCandidate): Candidate => {
@@ -43,10 +47,18 @@ const cacheLabel = (status: VideoScopedResult['cache_status']) => {
   return { label: 'Mới', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
 };
 
+/** 0..1 relevance strength; 1 = top rank (full green), 0 = lowest (white). */
+const rankStrength = (rank: number, maxRank: number) =>
+  maxRank <= 1 ? 1 : 1 - (rank - 1) / (maxRank - 1);
+
 export const ScopedResultsPanel: React.FC<ScopedResultsPanelProps> = memo(({
   queryId,
   videoId,
   isEnabled = true,
+  onSelectCandidate,
+  onAddSubmissionBlock,
+  taskType = 'KIS',
+  qaAnswer,
 }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +79,23 @@ export const ScopedResultsPanel: React.FC<ScopedResultsPanelProps> = memo(({
       setIsLoading(false);
     }
   }, [queryId, videoId, isLoading]);
+
+  // Display all returned frames in chronological order; ties keep the better
+  // rank first. Frames missing a timestamp sink to the end.
+  const sortedResults = useMemo(() => {
+    if (!result) return [];
+    return [...result.results].sort((a, b) => {
+      const ta = a.timestamp ?? Number.MAX_SAFE_INTEGER;
+      const tb = b.timestamp ?? Number.MAX_SAFE_INTEGER;
+      if (ta !== tb) return ta - tb;
+      return (a.rank ?? 0) - (b.rank ?? 0);
+    });
+  }, [result]);
+
+  const maxRank = useMemo(
+    () => Math.max(1, ...sortedResults.map((c) => c.rank ?? 1)),
+    [sortedResults]
+  );
 
   const badge = result ? cacheLabel(result.cache_status) : null;
   const trace = result?.trace;
@@ -118,10 +147,10 @@ export const ScopedResultsPanel: React.FC<ScopedResultsPanelProps> = memo(({
 
       {result && !error && (
         <div className="mt-3">
-          <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] font-medium text-slate-700">
               {hasScopedResults
-                ? `${result.results.length} keyframe phù hợp nhất trong video`
+                ? `${result.results.length} keyframe sắp theo thời gian (xanh lá = rank cao)`
                 : result.trace.error
                   ? 'Không trả về kết quả do lỗi pipeline.'
                   : 'Không tìm thấy keyframe phù hợp trong video này.'}
@@ -140,21 +169,70 @@ export const ScopedResultsPanel: React.FC<ScopedResultsPanelProps> = memo(({
 
           {hasScopedResults && (
             <>
-              <RankTimeline result={result} />
+              <div className="mb-2 flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[9px] text-slate-500">
+                <span className="font-semibold text-slate-600">Rank</span>
+                <span className="rounded bg-slate-100 px-1.5 py-0.5">thấp</span>
+                <div
+                  className="h-2 w-28 rounded-full"
+                  style={{
+                    background:
+                      'linear-gradient(to right, rgba(22,163,74,0.08), rgba(22,163,74,0.45), rgba(22,163,74,0.95))',
+                  }}
+                  aria-hidden="true"
+                />
+                <span className="rounded bg-green-100 px-1.5 py-0.5 text-green-700">cao</span>
+              </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {result.results.map((candidate) => (
-                <div key={`${candidate.video_id}_${candidate.frame_id}`} className="relative">
-                  <ResultCard
-                    candidate={toCandidate(candidate)}
-                    isSelected={false}
-                    onSelect={() => {}}
-                    isDebugMode={false}
-                  />
-                  <span className="absolute left-2 top-2 z-10 rounded-md bg-violet-600/90 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
-                    Trong video
-                  </span>
-                </div>
-              ))}
+                {sortedResults.map((candidate) => {
+                  const strength = rankStrength(candidate.rank ?? 1, maxRank);
+                  return (
+                    <div
+                      key={`${candidate.video_id}_${candidate.frame_id}`}
+                      className="relative"
+                      style={{
+                        borderLeft: `4px solid rgba(22,163,74,${strength})`,
+                        background: `rgba(22,163,74,${strength * 0.07})`,
+                      }}
+                    >
+                      <ResultCard
+                        candidate={toCandidate(candidate)}
+                        isSelected={false}
+                        onSelect={(cand) => onSelectCandidate?.(cand)}
+                        isDebugMode={false}
+                      />
+                      <span className="absolute left-2 top-2 z-10 rounded-md bg-violet-600/90 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white shadow-xs">
+                        Trong video
+                      </span>
+                      <span
+                        className="absolute right-2 top-2 z-10 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold text-white shadow-xs"
+                        style={{ backgroundColor: `rgba(22,163,74,${0.2 + 0.8 * strength})` }}
+                        title={`Rank ${candidate.rank ?? 1}/${maxRank}`}
+                      >
+                        #{candidate.rank ?? 1}
+                      </span>
+                      {onAddSubmissionBlock && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAddSubmissionBlock({
+                              task_type: taskType,
+                              video_id: candidate.video_id,
+                              start_frame: candidate.frame_id,
+                              k: 20,
+                              before: 0,
+                              answer: qaAnswer,
+                            });
+                          }}
+                          className="mt-1.5 flex w-full items-center justify-center gap-1 rounded-lg border border-blue-200 bg-blue-50/80 py-1 font-mono text-[10px] font-bold text-blue-700 transition-colors hover:bg-blue-600 hover:text-white"
+                          title={`Nộp 20 frame bắt đầu từ Frame ${candidate.frame_id}`}
+                        >
+                          + Nộp 20 frame từ đây
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </>
           )}
@@ -188,68 +266,6 @@ export const ScopedResultsPanel: React.FC<ScopedResultsPanelProps> = memo(({
           )}
         </div>
       )}
-    </div>
-  );
-});
-
-const formatTimeShort = (seconds?: number | null) => {
-  if (seconds == null) return '--:--';
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-};
-
-/** Horizontal timeline placing each ranked frame at its timestamp in the video. */
-const RankTimeline: React.FC<{ result: VideoScopedResult }> = memo(({ result }) => {
-  const duration = result.video_duration_seconds ?? 0;
-  if (duration <= 0 || result.results.length === 0) return null;
-  const maxRank = Math.max(...result.results.map((c) => c.rank ?? 1));
-
-  const rankColor = (rank: number) => {
-    if (rank === 1) return 'bg-red-500';
-    if (rank <= 3) return 'bg-orange-400';
-    return 'bg-amber-300';
-  };
-
-  return (
-    <div className="mt-2 rounded-lg border border-slate-200 bg-white p-2.5">
-      <div className="mb-1 flex items-center justify-between font-mono text-[9px] text-slate-400">
-        <span>0:00</span>
-        <span className="font-semibold text-slate-500">Timeline · vị trí các frame theo thời gian</span>
-        <span>{formatTimeShort(duration)}</span>
-      </div>
-      <div className="relative h-5 rounded-full bg-gradient-to-r from-blue-50 via-slate-100 to-blue-50">
-        {result.results.map((c) => {
-          const rank = c.rank ?? 1;
-          const pct = Math.min(100, Math.max(0, ((c.timestamp ?? 0) / duration) * 100));
-          const t = (rank - 1) / Math.max(1, maxRank - 1); // 0 = top, 1 = lowest
-          const size = Math.max(10, 22 - 10 * t);
-          const opacity = Math.max(0.35, 1 - 0.6 * t);
-          return (
-            <span
-              key={`${c.video_id}_${c.frame_id}`}
-              title={`#${rank} · ${formatTimeShort(c.timestamp)} (${pct.toFixed(0)}% video)`}
-              className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white shadow ${rankColor(rank)}`}
-              style={{ left: `${pct}%`, width: size, height: size, opacity }}
-            />
-          );
-        })}
-      </div>
-      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[9px] text-slate-500">
-        {result.results.slice(0, 8).map((c) => {
-          const rank = c.rank ?? 1;
-          return (
-            <span key={`${c.video_id}_${c.frame_id}`} className="inline-flex items-center gap-1">
-              <span className={`inline-block h-2 w-2 rounded-full ${rankColor(rank)}`} />
-              <span className="text-slate-700">#{rank}</span>
-              <span>{formatTimeShort(c.timestamp)}</span>
-            </span>
-          );
-        })}
-        {result.results.length > 8 && (
-          <span className="text-slate-400">+{result.results.length - 8} more</span>
-        )}
-      </div>
     </div>
   );
 });

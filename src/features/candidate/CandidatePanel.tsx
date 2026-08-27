@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { getKeyframeImageUrl, withFreshKeyframeImageUrl } from '../../api/client';
-import { Candidate, CaptionExtract, KeyframeDetail, ObjectExtract, OCRExtract } from '../../api/types';
+import { Candidate, CaptionExtract, KeyframeDetail, ObjectExtract, OCRExtract, SubmissionBlock, TaskType } from '../../api/types';
 import { Button } from '../../components/Button';
 import { getYouTubeVideoId } from '../../utils/youtube';
 import { ScoreBreakdown } from '../results/ScoreBreakdown';
@@ -23,6 +23,9 @@ export interface CandidatePanelProps {
   onClose: () => void;
   onSelectFrame: (vid: string, fid: number, detail?: KeyframeDetail) => void;
   onAddToSubmission?: (cand: Candidate) => void;
+  onAddSubmissionBlock?: (block: Omit<SubmissionBlock, 'id'>) => void;
+  taskType?: TaskType;
+  qaAnswer?: string;
   isSubmitted: boolean;
   onPrevCandidate?: () => void;
   onNextCandidate?: () => void;
@@ -64,12 +67,17 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
   onClose,
   onSelectFrame,
   onAddToSubmission,
+  onAddSubmissionBlock,
+  taskType = 'KIS',
+  qaAnswer,
   isSubmitted,
   onPrevCandidate,
   onNextCandidate,
   candidateIndex,
   totalCandidates,
 }) => {
+  const [blockK, setBlockK] = useState<number>(20);
+  const [justAddedBlock, setJustAddedBlock] = useState(false);
   const [previewMode, setPreviewMode] = useState<'frame' | 'youtube'>('frame');
   const [copiedOcr, setCopiedOcr] = useState(false);
   const finalScore = candidate.final_score ?? candidate.fused_score ?? candidate.score;
@@ -300,7 +308,50 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
               </Button>
             )}
 
-            {onAddToSubmission && (
+            {onAddSubmissionBlock ? (
+              <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                <div className="flex items-center gap-0.5 px-1 font-mono text-[10px] text-slate-500">
+                  <span>k:</span>
+                  {([10, 20, 30, 50] as const).map((kVal) => (
+                    <button
+                      key={kVal}
+                      type="button"
+                      onClick={() => setBlockK(kVal)}
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                        blockK === kVal
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {kVal}
+                    </button>
+                  ))}
+                </div>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    onAddSubmissionBlock({
+                      task_type: taskType,
+                      video_id: candidate.video_id,
+                      start_frame: candidate.frame_id,
+                      k: blockK,
+                      before: 0,
+                      answer: qaAnswer,
+                    });
+                    setJustAddedBlock(true);
+                    setTimeout(() => setJustAddedBlock(false), 2000);
+                  }}
+                  className="h-7 gap-1 px-2.5 text-xs font-bold shadow-xs"
+                  title={`Nộp dải ${blockK} frame bắt đầu từ Frame ${candidate.frame_id}`}
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>
+                    {justAddedBlock ? 'Đã thêm dải!' : `+ Nộp dải ${blockK} frame`}
+                  </span>
+                </Button>
+              </div>
+            ) : onAddToSubmission ? (
               <Button
                 size="sm"
                 variant={isSubmitted ? 'secondary' : 'primary'}
@@ -312,7 +363,7 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
                 <Check className="h-3.5 w-3.5" />
                 <span>{isSubmitted ? 'Đã thêm' : 'Thêm vào nộp bài'}</span>
               </Button>
-            )}
+            ) : null}
 
             <Button
               size="sm"

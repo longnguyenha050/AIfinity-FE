@@ -274,6 +274,19 @@ export type SubmissionEntry =
       frame_ids: number[];
     };
 
+export interface SubmissionBlock {
+  id: string;
+  task_type: TaskType;
+  video_id: string;
+  start_frame: number;
+  k: number;
+  before?: number;
+  fps?: number;
+  timestamp?: number;
+  answer?: string;
+  frame_ids?: number[];
+}
+
 export type RetrievalMode =
   | "live"
   | "fake"
@@ -470,3 +483,15 @@ export interface HealthResponse {
   databases?: Record<string, { status: string; detail?: string }>;
   datasets?: Record<string, Record<string, { status: string; detail?: string }>>;
 }
+
+// --- Fps map ---
+export interface FpsInfo {
+  fps: number;
+  frame_min: number;
+  frame_max: number;
+  n_keyframes?: number;
+  source?: string;
+  [key: string]: unknown;
+}
+// keyed by video_id; the full map is ~200KB
+export type FpsMap = Record<string, FpsInfo>;

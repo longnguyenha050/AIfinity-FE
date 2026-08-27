@@ -8,6 +8,8 @@ build/
 coverage/
 playwright-report/
 test-results/
+# Stray vite --outDir artifacts (backslash-collapsed temp dirs)
+..*build-check/
 
 # Local env files
 .env

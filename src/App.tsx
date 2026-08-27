@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api/client';
 import {
   Candidate,
   KISCandidate,
+  KeyframeDetail,
+  Language,
   ParsedQuery,
   QAResult,
   QueryRequest,
+  RerankMode,
   QueryStateRecord,
   TaskType,
   TRAKEResult,
@@ -15,17 +18,20 @@ import {
 import { useBackendHealth, useQueryHistory, useQueryTrace } from './hooks/useSearchApi';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { QueryBar } from './features/search/QueryBar';
-import { QueryPlanPanel } from './features/query-plan/QueryPlanPanel';
+import { QueryPlanPanel, draftStorageKey } from './features/query-plan/QueryPlanPanel';
 import { ResultToolbar } from './features/results/ResultToolbar';
 import { ResultsGrid } from './features/results/ResultsGrid';
 import { CandidatePanel } from './features/candidate/CandidatePanel';
 import { QAPanel } from './features/qa/QAPanel';
+import { getQAEvidencePresentation } from './features/qa/qaEvidence';
 import { TrakePanel } from './features/trake/TrakePanel';
 import { SubmissionTray } from './features/submission/SubmissionTray';
 import { TraceDrawer } from './features/debug/TraceDrawer';
 import { QueryHistoryDrawer } from './features/history/QueryHistoryDrawer';
 import { EmptyState } from './components/EmptyState';
 import { Button } from './components/Button';
+import { TokenBadge } from './components/TokenBadge';
+import { extractTokenUsage } from './utils/tokenFormat';
 import { Clock3, Search } from 'lucide-react';
 import type { TopKSettings } from './features/search/QueryBar';
 
@@ -36,10 +42,24 @@ const setQueryIdInUrl = (queryId: string | null) => {
   window.history.replaceState(null, '', url);
 };
 
+const getRecordTaskType = (record: QueryStateRecord): TaskType =>
+  record.task_type && record.task_type !== 'auto'
+    ? record.task_type
+    : record.parsed_query?.task_type ?? 'KIS';
+
 export default function App() {
   const [query, setQuery] = useState('Người đàn ông mặc áo đỏ đang đạp xe');
   const [taskType, setTaskType] = useState<TaskType>('KIS');
+  const [language, setLanguageState] = useState<Language>(() =>
+    window.localStorage.getItem('aic.dataset-language') === 'en' ? 'en' : 'vi'
+  );
   const [mode, setMode] = useState<'auto' | 'review'>('auto');
+  const [rerankMode, setRerankMode] = useState<RerankMode>('off');
+
+  const setLanguage = (value: Language) => {
+    setLanguageState(value);
+    window.localStorage.setItem('aic.dataset-language', value);
+  };
 
   const [isLoading, setIsLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -55,22 +75,40 @@ export default function App() {
   const [rejectedCandidateIds, setRejectedCandidateIds] = useState<string[]>([]);
 
   // Filtering & Sorting State
-  const [sortBy, setSortBy] = useState<'final_score' | 'fused_score' | 'llm_score' | 'rank'>('final_score');
+  const [sortBy, setSortBy] = useState<'final_score' | 'fused_score' | 'llm_score' | 'vlm_score' | 'rank'>('final_score');
   const [selectedEngineFilter, setSelectedEngineFilter] = useState<string>('all');
-  const [hideDuplicates, setHideDuplicates] = useState(false);
+
+  const availableEngines = useMemo(
+    () => Array.from(new Set(candidates.map((candidate) => candidate.source).filter(Boolean))),
+    [candidates],
+  );
+
+  useEffect(() => {
+    if (selectedEngineFilter !== 'all' && !availableEngines.includes(selectedEngineFilter)) {
+      setSelectedEngineFilter('all');
+    }
+  }, [availableEngines, selectedEngineFilter]);
+
+  // Keep the selected sort field valid when the query reranker changes.
+  useEffect(() => {
+    const rerankerSortUnavailable =
+      (sortBy === 'llm_score' && !['text', 'hybrid'].includes(rerankMode))
+      || (sortBy === 'vlm_score' && !['vlm', 'hybrid'].includes(rerankMode));
+    if (rerankerSortUnavailable) setSortBy('final_score');
+  }, [rerankMode, sortBy]);
 
   // Advanced Top-K Settings State
   const [topKSettings, setTopKSettings] = useState<TopKSettings>({
-    visualTopK: 50,
-    captionTopK: 50,
-    ocrTopK: 50,
-    objectTopK: 50,
-    fusionTopK: 50,
-    rerankTopK: 20,
+    visualTopK: 100,
+    captionTopK: 100,
+    ocrTopK: 100,
+    objectTopK: 100,
+    fusionTopK: 100,
+    rerankTopK: 100,
+    vlmRerankTopK: 100,
     qaTopK: 3,
   });
 
-  // Traces & Drawers
   const [isDebugOpen, setIsDebugOpen] = useState(false);
   const [isSubmissionOpen, setIsSubmissionOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -78,12 +116,23 @@ export default function App() {
   const autoOpenedDebugQueryIds = useRef(new Set<string>());
   const { data: backendHealth, isError: isBackendUnavailable } = useBackendHealth();
   const isBackendDegraded = backendHealth?.status === 'degraded';
+  const unavailableLanguages = (['vi', 'en'] as const).filter((value) => {
+    const services = backendHealth?.datasets?.[value];
+    if (!services) return false;
+    const statuses = Object.values(services).map((service) => service.status);
+    return statuses.length > 0 && statuses.every((status) => status === 'unhealthy');
+  });
   const { data: queryHistory = [], isLoading: isHistoryLoading } = useQueryHistory(isHistoryOpen);
 
   // TanStack Query for Query Trace Data
   const { data: traceData } = useQueryTrace(
     currentStateRecord?.query_id || null,
     Boolean(currentStateRecord?.query_id)
+  );
+
+  const currentTokenUsage = useMemo(
+    () => extractTokenUsage(currentStateRecord, traceData, currentStateRecord?.workflow_result),
+    [currentStateRecord, traceData]
   );
 
   useEffect(() => {
@@ -98,6 +147,7 @@ export default function App() {
         version: traceData.version,
         created_at: traceData.created_at ?? current.created_at,
         parsed_query: traceData.parsed_query,
+        retrieval_plan_descriptor: traceData.retrieval_plan_descriptor ?? current.retrieval_plan_descriptor,
         search_started_at: traceData.search_started_at,
         search_completed_at: traceData.search_completed_at,
         search_duration_ms: traceData.search_duration_ms,
@@ -152,7 +202,7 @@ export default function App() {
       setIsHistoryOpen(false);
     },
     onApprovePlan: () => {
-      if (currentStateRecord?.state === 'PENDING_QUERY_REVIEW' && currentStateRecord.parsed_query) {
+      if (currentStateRecord?.parsed_query) {
         handleApproveQueryPlan(currentStateRecord.parsed_query);
       }
     },
@@ -162,6 +212,11 @@ export default function App() {
   const applyWorkflowResult = (result: WorkflowResult) => {
     setTaskType(result.task_type);
     setHistoryResultMessage(null);
+    // Submission is a ranked shortlist by default. Users can remove weak
+    // hypotheses from the tray instead of manually adding every result.
+    setSubmissionList([]);
+    setAcceptedCandidateIds([]);
+    setRejectedCandidateIds([]);
     if (result.task_type === 'KIS') {
       const mapped: Candidate[] = result.results.map((r: KISCandidate, idx: number) => ({
         candidate_id: `cand_${r.video_id}_${r.frame_id}`,
@@ -171,13 +226,18 @@ export default function App() {
         timestamp: r.timestamp ?? r.frame_id / 25.0,
         source: r.source || 'visual',
         score: r.score,
-        // Do not manufacture score stages in the UI. `score` is the workflow
-        // output and may be normalized RRF when LLM reranking is disabled.
-        // Show a final rerank score only when the backend evaluated it with LLM.
-        final_score: r.llm_score != null ? (r.rerank_score ?? undefined) : undefined,
+        // Preserve the backend's score stages so ResultCard/ScoreBreakdown can
+        // show VLM, Text, Hybrid, or RRF-only results without recomputation.
+        final_score: r.rerank_mode && r.rerank_mode !== 'off'
+          ? (r.rerank_score ?? undefined)
+          : undefined,
         fused_score: r.fused_score ?? undefined,
         rrf_normalized_score: r.rrf_normalized_score ?? undefined,
         llm_score: r.llm_score != null ? r.llm_score : undefined,
+        text_llm_score: r.text_llm_score ?? undefined,
+        text_rerank_score: r.text_rerank_score ?? undefined,
+        vlm_score: r.vlm_score ?? undefined,
+        rerank_mode: r.rerank_mode ?? undefined,
         evidence: r.evidence ?? [],
         rank: idx + 1,
         source_ranks: { [r.source || 'visual']: idx + 1 },
@@ -190,7 +250,16 @@ export default function App() {
         },
       }));
       setCandidates(mapped);
+      const preselected = mapped.slice(0, 100);
+      setSubmissionList(preselected.map((candidate) => ({
+        submission_id: `KIS:${candidate.video_id}:${candidate.frame_id}`,
+        task_type: 'KIS' as const,
+        video_id: candidate.video_id,
+        frame_id: candidate.frame_id,
+      })));
+      setAcceptedCandidateIds(preselected.map((candidate) => candidate.candidate_id));
     } else if (result.task_type === 'QA') {
+      const evidence = getQAEvidencePresentation(result.evidence_mode);
       setQaResult(result);
       const mapped: Candidate[] = [
         {
@@ -199,7 +268,7 @@ export default function App() {
           video_id: result.video_id,
           frame_id: result.frame_id,
           timestamp: result.timestamp ?? result.frame_id / 25.0,
-          source: result.evidence_mode === 'visual' ? 'visual' : 'caption',
+          source: evidence.candidateSource,
           score: result.confidence,
           final_score: result.confidence,
           rank: 1,
@@ -214,6 +283,14 @@ export default function App() {
         },
       ];
       setCandidates(mapped);
+      setSubmissionList([{
+        submission_id: `QA:${result.video_id}:${result.frame_id}:${result.answer}`,
+        task_type: 'QA',
+        video_id: result.video_id,
+        frame_id: result.frame_id,
+        answer: result.answer,
+      }]);
+      setAcceptedCandidateIds([mapped[0].candidate_id]);
     } else if (result.task_type === 'TRAKE') {
       setTrakeResult(result);
       const mapped: Candidate[] = result.frame_ids.map((fid: number, idx: number) => ({
@@ -229,6 +306,15 @@ export default function App() {
         metadata: { score_available: false, timestamp_available: false, task_type: 'TRAKE', event_index: idx + 1 },
       }));
       setCandidates(mapped);
+      if (result.frame_ids.length > 0) {
+        setSubmissionList([{
+          submission_id: `TRAKE:${result.video_id}:${result.frame_ids.join(':')}`,
+          task_type: 'TRAKE',
+          video_id: result.video_id,
+          frame_ids: result.frame_ids,
+        }]);
+        setAcceptedCandidateIds(mapped.map((candidate) => candidate.candidate_id));
+      }
     }
   };
 
@@ -271,7 +357,8 @@ export default function App() {
     void api.getQuery(queryId).then((record) => {
       setCurrentStateRecord(record);
       setQuery(record.raw_query);
-      setTaskType(record.task_type ?? record.parsed_query?.task_type ?? 'KIS');
+      setLanguage(record.language ?? record.parsed_query?.language ?? 'vi');
+      setTaskType(getRecordTaskType(record));
       if (record.state === 'COMPLETED' || record.state === 'COMPLETED_WITH_ERRORS') {
         void recoverWorkflowResult(record);
       }
@@ -304,8 +391,10 @@ export default function App() {
     try {
       const payload: QueryRequest = {
         query: submittedQuery,
+        language,
         mode,
         task_type: taskType,
+        rerank_mode: rerankMode,
         retrieval_top_k: Math.max(
           topKSettings.visualTopK,
           topKSettings.captionTopK,
@@ -314,6 +403,7 @@ export default function App() {
         ),
         fusion_top_k: topKSettings.fusionTopK,
         rerank_top_k: topKSettings.rerankTopK,
+        vlm_rerank_top_k: topKSettings.vlmRerankTopK,
         qa_top_k: topKSettings.qaTopK,
         top_k: topKSettings.visualTopK,
         visual_top_k: topKSettings.visualTopK,
@@ -345,6 +435,18 @@ export default function App() {
      setSearchError(null);
      setTaskType(updatedParsed.task_type);
      try {
+      if (currentStateRecord.state !== 'PENDING_QUERY_REVIEW') {
+        const sourceDraftKey = draftStorageKey(currentStateRecord.query_id);
+        const savedDraftState = window.localStorage.getItem(sourceDraftKey);
+        const rerunRecord = await api.rerunQuery(currentStateRecord.query_id, updatedParsed);
+        if (savedDraftState) {
+          window.localStorage.setItem(draftStorageKey(rerunRecord.query_id), savedDraftState);
+        }
+        setCurrentStateRecord(rerunRecord);
+        setQueryIdInUrl(rerunRecord.query_id);
+        await executeRecord(rerunRecord);
+        return;
+      }
       const patched = await api.patchParsedQuery(
          currentStateRecord.query_id,
          currentStateRecord.version,
@@ -442,35 +544,61 @@ export default function App() {
     setSubmissionList((current) => current.filter((entry) => entry.submission_id !== submissionId));
   };
 
-  const handleSelectFrame = async (vid: string, fid: number) => {
+  const handleSelectFrame = async (vid: string, fid: number, detail?: KeyframeDetail) => {
     const existing = candidates.find((c) => c.video_id === vid && c.frame_id === fid);
     if (existing) {
       setSelectedCandidate(existing);
-    } else {
-      try {
-        const detail = await api.getKeyframeDetail(vid, fid);
-        const watchUrl = detail.watch_url || (detail.metadata?.watch_url as string | undefined);
-        setSelectedCandidate({
-          candidate_id: `cand_${vid}_${fid}`,
-          keyframe_id: detail.keyframe_id || `${vid}/${fid.toString().padStart(4, '0')}`,
-          video_id: vid,
-          frame_id: fid,
-          timestamp: detail.timestamp,
-          image_path: detail.image_url,
-          source: 'visual',
-          score: 0,
-          final_score: undefined,
-          fused_score: undefined,
-          rank: 99,
-          metadata: {
-            ...detail.metadata,
-            watch_url: watchUrl,
-            keyframe_index: detail.keyframe_index,
-          },
-        });
-      } catch (err) {
-        console.error(`Failed to fetch keyframe detail for ${vid}/${fid}:`, err);
-      }
+      return;
+    }
+
+    if (detail) {
+      const watchUrl = detail.watch_url || (detail.metadata?.watch_url as string | undefined);
+      setSelectedCandidate({
+        candidate_id: `cand_${vid}_${fid}`,
+        keyframe_id: detail.keyframe_id || `${vid}/${fid.toString().padStart(4, '0')}`,
+        video_id: vid,
+        frame_id: fid,
+        timestamp: detail.timestamp,
+        image_path: detail.image_url,
+        source: 'visual',
+        score: 0,
+        final_score: undefined,
+        fused_score: undefined,
+        rank: 99,
+        metadata: {
+          ...detail.metadata,
+          score_available: false,
+          watch_url: watchUrl,
+          keyframe_index: detail.keyframe_index,
+        },
+      });
+      return;
+    }
+
+    try {
+      const fetchedDetail = await api.getKeyframeDetail(vid, fid);
+      const watchUrl = fetchedDetail.watch_url || (fetchedDetail.metadata?.watch_url as string | undefined);
+      setSelectedCandidate({
+        candidate_id: `cand_${vid}_${fid}`,
+        keyframe_id: fetchedDetail.keyframe_id || `${vid}/${fid.toString().padStart(4, '0')}`,
+        video_id: vid,
+        frame_id: fid,
+        timestamp: fetchedDetail.timestamp,
+        image_path: fetchedDetail.image_url,
+        source: 'visual',
+        score: 0,
+        final_score: undefined,
+        fused_score: undefined,
+        rank: 99,
+        metadata: {
+          ...fetchedDetail.metadata,
+          score_available: false,
+          watch_url: watchUrl,
+          keyframe_index: fetchedDetail.keyframe_index,
+        },
+      });
+    } catch (err) {
+      console.error(`Failed to fetch keyframe detail for ${vid}/${fid}:`, err);
     }
   };
 
@@ -482,26 +610,45 @@ export default function App() {
       return true;
     });
 
-    if (hideDuplicates) {
-      const seenFramesByVideo = new Map<string, number[]>();
-      list = list.filter((c) => {
-        const frames = seenFramesByVideo.get(c.video_id) ?? [];
-        if (frames.some((frameId) => Math.abs(frameId - c.frame_id) <= 25)) return false;
-        frames.push(c.frame_id);
-        seenFramesByVideo.set(c.video_id, frames);
-        return true;
-      });
-    }
-
     return [...list].sort((a, b) => {
       if (sortBy === 'rank') return a.rank - b.rank;
       // A candidate without an LLM evaluation must not be promoted by its
       // fallback RRF score when users explicitly sort by LLM relevance.
-      const scoreA = sortBy === 'llm_score' ? (a.llm_score ?? Number.NEGATIVE_INFINITY) : (a[sortBy] ?? a.score);
-      const scoreB = sortBy === 'llm_score' ? (b.llm_score ?? Number.NEGATIVE_INFINITY) : (b[sortBy] ?? b.score);
+      const scoreA = sortBy === 'llm_score'
+        ? (a.llm_score ?? Number.NEGATIVE_INFINITY)
+        : (a[sortBy] ?? Number.NEGATIVE_INFINITY);
+      const scoreB = sortBy === 'llm_score'
+        ? (b.llm_score ?? Number.NEGATIVE_INFINITY)
+        : (b[sortBy] ?? Number.NEGATIVE_INFINITY);
       return scoreB - scoreA;
     });
-  }, [candidates, selectedEngineFilter, hideDuplicates, sortBy]);
+  }, [candidates, selectedEngineFilter, sortBy]);
+
+  const filteredVideoCount = useMemo(
+    () => new Set(filteredCandidates.map((candidate) => candidate.video_id)).size,
+    [filteredCandidates]
+  );
+
+  const currentCandidateIndex = useMemo(() => {
+    if (!selectedCandidate) return -1;
+    return filteredCandidates.findIndex(
+      (c) =>
+        c.candidate_id === selectedCandidate.candidate_id ||
+        (c.video_id === selectedCandidate.video_id && c.frame_id === selectedCandidate.frame_id)
+    );
+  }, [selectedCandidate, filteredCandidates]);
+
+  const handlePrevCandidate = useCallback(() => {
+    if (currentCandidateIndex > 0) {
+      setSelectedCandidate(filteredCandidates[currentCandidateIndex - 1]);
+    }
+  }, [currentCandidateIndex, filteredCandidates]);
+
+  const handleNextCandidate = useCallback(() => {
+    if (currentCandidateIndex >= 0 && currentCandidateIndex < filteredCandidates.length - 1) {
+      setSelectedCandidate(filteredCandidates[currentCandidateIndex + 1]);
+    }
+  }, [currentCandidateIndex, filteredCandidates]);
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans">
@@ -517,11 +664,14 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-3">
+          {currentTokenUsage && currentTokenUsage.total_tokens > 0 && (
+            <TokenBadge tokenUsage={currentTokenUsage} onClick={() => setIsDebugOpen(true)} />
+          )}
+
           <div className="flex items-center gap-1.5 text-xs text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full font-medium">
             <span className={`h-2 w-2 rounded-full ${isBackendUnavailable ? 'bg-rose-500' : isBackendDegraded ? 'bg-amber-500' : backendHealth ? 'bg-emerald-500' : 'bg-amber-400'}`}></span>
             <span>{isBackendUnavailable ? 'Backend offline' : isBackendDegraded ? 'Backend degraded' : backendHealth ? 'Backend ready' : 'Checking backend'}</span>
           </div>
-
           <Button onClick={() => setIsSubmissionOpen(!isSubmissionOpen)} variant="secondary" size="sm">
             Submission{' '}
             {submissionList.length > 0 && (
@@ -539,21 +689,23 @@ export default function App() {
       </header>
 
       {/* Main Container Layout */}
-      <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto p-6 space-y-6">
+      <main id="main-content" className="flex-1 max-w-[1800px] w-full mx-auto p-6 space-y-6">
         {/* Search & Query Bar Section */}
         <QueryBar
           query={query}
           setQuery={setQuery}
           taskType={taskType}
           setTaskType={setTaskType}
+          language={language}
+          setLanguage={setLanguage}
+          unavailableLanguages={unavailableLanguages}
+          rerankMode={rerankMode}
+          setRerankMode={setRerankMode}
           mode={mode}
           setMode={setMode}
           onSearch={() => void handleExecuteSearch()}
           isLoading={isLoading}
           currentState={currentStateRecord?.state || 'IDLE'}
-          workflowStartedAt={currentStateRecord?.created_at}
-          workflowCompletedAt={currentStateRecord?.search_completed_at}
-          retrievalDurationMs={currentStateRecord?.search_duration_ms}
           onReset={handleReset}
           topKSettings={topKSettings}
           setTopKSettings={setTopKSettings}
@@ -563,6 +715,9 @@ export default function App() {
           isOpen={isDebugOpen}
           onToggle={() => setIsDebugOpen((isOpen) => !isOpen)}
           traceData={traceData || null}
+          workflowStartedAt={currentStateRecord?.created_at}
+          workflowCompletedAt={currentStateRecord?.search_completed_at}
+          pipelineDurationMs={currentStateRecord?.search_duration_ms}
         />
 
         {searchError && (
@@ -585,10 +740,14 @@ export default function App() {
         )}
 
         {/* HITL Review Flow: Query Plan Panel */}
-        {currentStateRecord?.state === 'PENDING_QUERY_REVIEW' && currentStateRecord.parsed_query && (
+        {currentStateRecord?.parsed_query && (
           <QueryPlanPanel
+            key={currentStateRecord.query_id}
             parsedQuery={currentStateRecord.parsed_query}
-            onApprove={handleApproveQueryPlan}
+            descriptor={currentStateRecord.retrieval_plan_descriptor}
+            draftId={currentStateRecord.query_id}
+            isReviewMode={currentStateRecord.state === 'PENDING_QUERY_REVIEW'}
+            onRun={handleApproveQueryPlan}
             isLoading={isLoading}
           />
         )}
@@ -632,13 +791,14 @@ export default function App() {
         {taskType !== 'TRAKE' && (candidates.length > 0 ? (
           <div className="space-y-4">
             <ResultToolbar
-              totalResults={filteredCandidates.length}
+              totalFrames={filteredCandidates.length}
+              totalVideos={filteredVideoCount}
               sortBy={sortBy}
               setSortBy={setSortBy}
+              rerankMode={rerankMode}
+              availableEngines={availableEngines}
               selectedEngine={selectedEngineFilter}
               setSelectedEngine={setSelectedEngineFilter}
-              hideDuplicates={hideDuplicates}
-              setHideDuplicates={setHideDuplicates}
             />
 
             <ResultsGrid
@@ -670,7 +830,7 @@ export default function App() {
           )
         ))}
 
-        {/* Candidate Detail Modal / Drawer Panel */}
+        {/* Candidate Detail Modal Lightbox */}
         {selectedCandidate && (
           <CandidatePanel
             candidate={selectedCandidate}
@@ -678,6 +838,10 @@ export default function App() {
             onSelectFrame={handleSelectFrame}
             onAddToSubmission={taskType === 'KIS' ? handleAcceptCandidate : undefined}
             isSubmitted={acceptedCandidateIds.includes(selectedCandidate.candidate_id)}
+            onPrevCandidate={handlePrevCandidate}
+            onNextCandidate={handleNextCandidate}
+            candidateIndex={currentCandidateIndex >= 0 ? currentCandidateIndex : undefined}
+            totalCandidates={filteredCandidates.length}
           />
         )}
       </main>
@@ -709,7 +873,20 @@ export default function App() {
           setAcceptedCandidateIds([]);
           setRejectedCandidateIds([]);
           setQuery(record.raw_query);
-          setTaskType(record.task_type ?? record.parsed_query?.task_type ?? 'KIS');
+          setLanguage(record.language ?? record.parsed_query?.language ?? 'vi');
+          setTaskType(getRecordTaskType(record));
+          setRerankMode(record.rerank_mode ?? 'text');
+          setTopKSettings((previous) => ({
+            ...previous,
+            visualTopK: record.visual_top_k ?? previous.visualTopK,
+            captionTopK: record.caption_top_k ?? previous.captionTopK,
+            ocrTopK: record.ocr_top_k ?? previous.ocrTopK,
+            objectTopK: record.object_top_k ?? previous.objectTopK,
+            fusionTopK: record.fusion_top_k ?? previous.fusionTopK,
+            rerankTopK: record.rerank_top_k ?? previous.rerankTopK,
+            vlmRerankTopK: record.vlm_rerank_top_k ?? previous.vlmRerankTopK,
+            qaTopK: record.qa_top_k ?? previous.qaTopK,
+          }));
           setCurrentStateRecord(record);
           setQueryIdInUrl(record.query_id);
           setIsHistoryOpen(false);

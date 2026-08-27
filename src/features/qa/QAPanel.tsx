@@ -4,6 +4,7 @@ import { Panel } from '../../components/Panel';
 import { Button } from '../../components/Button';
 import { Badge } from '../../components/Badge';
 import { CheckCircle2, HelpCircle } from 'lucide-react';
+import { getQAEvidencePresentation } from './qaEvidence';
 
 export interface QAPanelProps {
   qaResult: QAResult;
@@ -19,6 +20,8 @@ export const QAPanel: React.FC<QAPanelProps> = ({
   onAcceptCandidate,
 }) => {
   const [answer, setAnswer] = useState(qaResult.answer);
+  const evidence = getQAEvidencePresentation(qaResult.evidence_mode);
+  const answerUnavailable = !answer.trim() || answer.trim().toUpperCase() === 'UNKNOWN';
   useEffect(() => {
     setAnswer(qaResult.answer);
   }, [qaResult.answer, qaResult.query_id]);
@@ -29,8 +32,8 @@ export const QAPanel: React.FC<QAPanelProps> = ({
         <div className="flex items-center gap-2">
           <HelpCircle className="w-4 h-4 text-blue-600" />
           <span className="font-semibold text-slate-900">QA Answer Solver</span>
-          <Badge variant={qaResult.evidence_mode === 'visual' ? 'blue' : 'amber'}>
-            {qaResult.evidence_mode === 'visual' ? 'Visual QA' : 'Text-only QA'}
+          <Badge variant={evidence.badgeVariant}>
+            {evidence.label}
           </Badge>
         </div>
       }
@@ -42,7 +45,7 @@ export const QAPanel: React.FC<QAPanelProps> = ({
           }}
           variant="secondary"
           size="sm"
-          disabled={!answer.trim() || answer.trim().toUpperCase() === 'UNKNOWN'}
+          disabled={answerUnavailable || !evidence.submittable}
         >
           <CheckCircle2 className="w-4 h-4 mr-1 text-emerald-600" /> Accept Answer & Evidence
         </Button>

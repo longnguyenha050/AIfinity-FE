@@ -1,20 +1,33 @@
-import React, { useState } from 'react';
-import { Check, Copy, Image as ImageIcon, Tv, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  FileText,
+  Image as ImageIcon,
+  Layers,
+  Tv,
+  X,
+} from 'lucide-react';
 import { getKeyframeImageUrl, withFreshKeyframeImageUrl } from '../../api/client';
-import { Candidate, CaptionExtract, ObjectExtract, OCRExtract } from '../../api/types';
+import { Candidate, CaptionExtract, KeyframeDetail, ObjectExtract, OCRExtract } from '../../api/types';
 import { Button } from '../../components/Button';
-import { Panel } from '../../components/Panel';
-import { Tabs } from '../../components/Tabs';
 import { getYouTubeVideoId } from '../../utils/youtube';
 import { ScoreBreakdown } from '../results/ScoreBreakdown';
+import { lockBodyScroll } from '../../utils/scrollLock';
 import { SurroundingFrames } from './SurroundingFrames';
 
-interface CandidatePanelProps {
+export interface CandidatePanelProps {
   candidate: Candidate;
   onClose: () => void;
-  onSelectFrame: (vid: string, fid: number) => void;
+  onSelectFrame: (vid: string, fid: number, detail?: KeyframeDetail) => void;
   onAddToSubmission?: (cand: Candidate) => void;
   isSubmitted: boolean;
+  onPrevCandidate?: () => void;
+  onNextCandidate?: () => void;
+  candidateIndex?: number;
+  totalCandidates?: number;
 }
 
 const formatTime = (seconds?: number | null) => {
@@ -27,16 +40,36 @@ const formatTime = (seconds?: number | null) => {
     .padStart(2, '0')}.${centiseconds.toString().padStart(2, '0')}`;
 };
 
+const parseJsonSafely = <T = Record<string, unknown>>(val: unknown): T | null => {
+  if (!val) return null;
+  if (typeof val === 'object') return val as T;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (
+      (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']'))
+    ) {
+      try {
+        return JSON.parse(trimmed) as T;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+};
+
 export const CandidatePanel: React.FC<CandidatePanelProps> = ({
   candidate,
   onClose,
   onSelectFrame,
   onAddToSubmission,
   isSubmitted,
+  onPrevCandidate,
+  onNextCandidate,
+  candidateIndex,
+  totalCandidates,
 }) => {
-  const [activeTab, setActiveTab] = useState<
-    'scores' | 'caption' | 'ocr' | 'objects' | 'metadata'
-  >('scores');
   const [previewMode, setPreviewMode] = useState<'frame' | 'youtube'>('frame');
   const [copiedOcr, setCopiedOcr] = useState(false);
   const finalScore = candidate.final_score ?? candidate.fused_score ?? candidate.score;
@@ -48,24 +81,67 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
       : undefined;
   const youtubeId = getYouTubeVideoId(watchUrl);
 
-  const tabs = [
-    { id: 'scores', label: 'Điểm số' },
-    { id: 'caption', label: 'Mô tả' },
-    { id: 'ocr', label: 'Văn bản OCR' },
-    { id: 'objects', label: 'Vật thể' },
-    { id: 'metadata', label: 'Metadata & DB' },
-  ];
+  const hasPrev = onPrevCandidate != null && candidateIndex != null && candidateIndex > 0;
+  const hasNext =
+    onNextCandidate != null &&
+    candidateIndex != null &&
+    totalCandidates != null &&
+    candidateIndex < totalCandidates - 1;
 
-  // Extract structured caption data safely
+  // Keyboard navigation & body scroll lock for modal lightbox
+  useEffect(() => {
+    const unlock = lockBodyScroll();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      } else if (event.key === 'ArrowLeft' && hasPrev && onPrevCandidate) {
+        event.preventDefault();
+        onPrevCandidate();
+      } else if (event.key === 'ArrowRight' && hasNext && onNextCandidate) {
+        event.preventDefault();
+        onNextCandidate();
+      } else if (
+        (event.key === 'Enter' || event.key === ' ') &&
+        !isSubmitted &&
+        onAddToSubmission &&
+        !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
+      ) {
+        event.preventDefault();
+        onAddToSubmission(candidate);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      unlock();
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [onClose, onPrevCandidate, onNextCandidate, onAddToSubmission, candidate, isSubmitted, hasPrev, hasNext]);
+
+  // Extract structured caption data safely (supports raw objects and JSON strings)
   const rawCaption = candidate.metadata?.caption;
+  const parsedCaptionJson = parseJsonSafely<Record<string, unknown>>(rawCaption);
   const captionObj: CaptionExtract =
-    typeof rawCaption === 'object' && rawCaption !== null
+    parsedCaptionJson ||
+    (typeof rawCaption === 'object' && rawCaption !== null
       ? (rawCaption as CaptionExtract)
       : typeof rawCaption === 'string'
         ? { caption: rawCaption }
-        : {};
+        : {});
 
-  const mainCaptionText = captionObj.caption || 'Chưa có mô tả chính cho khung hình này.';
+  const rawCaptionStr = typeof rawCaption === 'string' ? rawCaption.trim() : '';
+  const isRawJsonString = rawCaptionStr.startsWith('{') && rawCaptionStr.endsWith('}');
+
+  const mainCaptionText =
+    (typeof captionObj.caption === 'string' && captionObj.caption.trim()) ||
+    (typeof (captionObj as Record<string, unknown>).description === 'string' &&
+      ((captionObj as Record<string, unknown>).description as string)) ||
+    (rawCaptionStr && !isRawJsonString
+      ? rawCaptionStr
+      : 'Chưa có mô tả chính cho khung hình này.');
+
   const sceneList = Array.isArray(captionObj.scene)
     ? captionObj.scene.filter((s): s is string => typeof s === 'string')
     : typeof captionObj.scene === 'string'
@@ -88,34 +164,61 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
       : [];
 
   // Extract structured OCR data safely
-  const rawOcr = candidate.metadata?.ocr ?? candidate.metadata?.ocr_text;
+  const rawOcr =
+    candidate.metadata?.ocr ??
+    candidate.metadata?.ocr_text ??
+    candidate.metadata?.ocr_concat;
+  const parsedOcrJson = parseJsonSafely<Record<string, unknown>>(rawOcr);
   const ocrObj: OCRExtract =
-    typeof rawOcr === 'object' && rawOcr !== null
+    parsedOcrJson ||
+    (typeof rawOcr === 'object' && rawOcr !== null
       ? (rawOcr as OCRExtract)
       : typeof rawOcr === 'string'
         ? { ocr_concat: rawOcr }
-        : {};
+        : {});
 
-  let ocrConcatText = ocrObj.ocr_concat || '';
+  let ocrConcatText =
+    ocrObj.ocr_concat ||
+    (typeof (ocrObj as Record<string, unknown>).text === 'string'
+      ? ((ocrObj as Record<string, unknown>).text as string)
+      : '');
   if (!ocrConcatText && Array.isArray(ocrObj.texts)) {
     ocrConcatText = ocrObj.texts.join(' ');
   }
   if (!ocrConcatText && Array.isArray(ocrObj.detections)) {
     ocrConcatText = ocrObj.detections.map((d) => d.text).filter(Boolean).join(' ');
   }
+  if (!ocrConcatText && Array.isArray((captionObj as Record<string, unknown>).ocr_queries)) {
+    ocrConcatText = ((captionObj as Record<string, unknown>).ocr_queries as string[]).join(' ');
+  }
 
   // Extract structured Object data safely
-  const rawObject = candidate.metadata?.object ?? candidate.metadata?.detected_objects;
+  const rawObject =
+    candidate.metadata?.object ??
+    candidate.metadata?.detected_objects ??
+    candidate.metadata?.objects_list;
+  const parsedObjectJson = parseJsonSafely<Record<string, unknown>>(rawObject);
   const objectObj: ObjectExtract =
-    typeof rawObject === 'object' && rawObject !== null
+    parsedObjectJson ||
+    (typeof rawObject === 'object' && rawObject !== null
       ? (rawObject as ObjectExtract)
       : Array.isArray(rawObject)
         ? { objects_list: rawObject.filter((o): o is string => typeof o === 'string') }
-        : {};
+        : {});
 
-  const detectedObjectsList = Array.isArray(objectObj.objects_list)
+  let detectedObjectsList = Array.isArray(objectObj.objects_list)
     ? objectObj.objects_list.filter((o): o is string => typeof o === 'string')
     : [];
+
+  // Fallback: inherit objects_list from parsed caption JSON if object metadata is absent
+  if (
+    !detectedObjectsList.length &&
+    Array.isArray((captionObj as Record<string, unknown>).objects_list)
+  ) {
+    detectedObjectsList = (
+      (captionObj as Record<string, unknown>).objects_list as string[]
+    ).filter((o): o is string => typeof o === 'string');
+  }
 
   const handleCopyOcr = () => {
     if (!ocrConcatText) return;
@@ -125,193 +228,250 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
   };
 
   return (
-    <Panel
-      title={
-        <div className="flex min-w-0 flex-col sm:flex-row sm:items-center sm:gap-2">
-          <span className="truncate font-mono text-xs font-semibold text-slate-900">
-            {candidate.video_id}
-          </span>
-          <span className="hidden text-slate-300 sm:inline">·</span>
-          <span className="truncate font-mono text-[11px] font-normal text-slate-500 sm:text-xs">
-            Khung {candidate.frame_id}{timestampAvailable ? ` · ${formatTime(candidate.timestamp)}` : ''}
-          </span>
-        </div>
-      }
-      action={
-        <div className="flex items-center gap-1 sm:gap-2">
-          {onAddToSubmission ? (
+    <div
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/75 p-2 sm:p-4 backdrop-blur-xs"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="candidate-modal-title"
+        className="flex h-[94vh] max-h-[96vh] w-[96vw] max-w-[1720px] 2xl:max-w-[1840px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-in fade-in zoom-in-98 duration-150"
+      >
+        {/* Modal Lightbox Header */}
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+              title="Quay lại danh sách frames của video này (Phím Esc)"
+              aria-label="Quay lại danh sách frames"
+            >
+              <ChevronLeft className="h-4 w-4 text-slate-500" />
+              <span id="candidate-modal-title" className="font-mono font-semibold text-slate-900">{candidate.video_id}</span>
+              <span className="hidden sm:inline text-slate-500">· Danh sách frame</span>
+            </button>
+
+            <span className="text-slate-300">·</span>
+            <span className="font-mono text-xs text-slate-600">
+              Khung <strong className="text-slate-900">{candidate.frame_id}</strong>
+              {timestampAvailable ? ` (${formatTime(candidate.timestamp)})` : ''}
+            </span>
+
+            {candidateIndex != null && totalCandidates != null && (
+              <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-blue-700">
+                Candidate {candidateIndex + 1} / {totalCandidates}
+              </span>
+            )}
+          </div>
+          {/* Center / Navigation controls */}
+          <div className="flex items-center gap-1.5">
+            {onPrevCandidate && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!hasPrev}
+                onClick={onPrevCandidate}
+                className="h-8 gap-1 px-2.5 text-xs"
+                title="Candidate trước trong danh sách kết quả (Phím ←)"
+                aria-label="Candidate trước"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                <span className="hidden sm:inline">Trước</span>
+              </Button>
+            )}
+
+            {onNextCandidate && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!hasNext}
+                onClick={onNextCandidate}
+                className="h-8 gap-1 px-2.5 text-xs"
+                title="Candidate sau trong danh sách kết quả (Phím →)"
+                aria-label="Candidate sau"
+              >
+                <span className="hidden sm:inline">Sau</span>
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            )}
+
+            {onAddToSubmission && (
+              <Button
+                size="sm"
+                variant={isSubmitted ? 'secondary' : 'primary'}
+                disabled={isSubmitted}
+                onClick={() => onAddToSubmission(candidate)}
+                className="h-8 gap-1 px-3 text-xs"
+                title="Thêm khung hình này vào danh sách nộp bài (Phím Enter)"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>{isSubmitted ? 'Đã thêm' : 'Thêm vào nộp bài'}</span>
+              </Button>
+            )}
+
             <Button
               size="sm"
-              variant={isSubmitted ? 'secondary' : 'primary'}
-              disabled={isSubmitted}
-              onClick={() => onAddToSubmission(candidate)}
-              className="h-11 sm:h-8"
+              variant="ghost"
+              onClick={onClose}
+              className="h-8 w-8 p-0 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              title="Đóng cửa sổ chi tiết (Phím Esc)"
+              aria-label="Đóng"
             >
-              <Check className="h-3.5 w-3.5" />
-              <span className="sm:hidden">{isSubmitted ? 'Đã thêm' : 'Thêm'}</span>
-              <span className="hidden sm:inline">
-                {isSubmitted ? 'Đã thêm vào nộp bài' : 'Thêm vào nộp bài'}
-              </span>
+              <X className="h-4 w-4" />
             </Button>
-          ) : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={onClose}
-            className="h-11 px-2 sm:h-8"
-            title="Đóng panel chi tiết (Phím Esc)"
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-      }
-    >
-      <div className="divide-y divide-slate-200">
-        <div className="grid grid-cols-1 gap-3 bg-slate-50 p-3 sm:p-4 lg:grid-cols-[minmax(0,2fr)_minmax(14rem,1fr)] lg:gap-4">
-          <div className="relative flex aspect-video flex-col items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-900 shadow-sm">
-            {previewMode === 'youtube' && youtubeId ? (
-              <iframe
-                title={`Khung ${candidate.frame_id} của video ${candidate.video_id}`}
-                src={`https://www.youtube.com/embed/${youtubeId}?start=${Math.floor(candidate.timestamp || 0)}&autoplay=1`}
-                className="h-full w-full"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-              />
-            ) : (
-              <div className="relative h-full w-full">
-                <img
-                  src={
-                    withFreshKeyframeImageUrl(candidate.thumbnail_url ||
-                    (candidate.image_path?.startsWith('http://') || candidate.image_path?.startsWith('https://')
-                      ? candidate.image_path
-                      : getKeyframeImageUrl(
-                          candidate.video_id,
-                          candidate.frame_id,
-                          candidate.metadata?.keyframe_index
-                        )))
-                  }
-                  alt={`Khung ${candidate.frame_id} của ${candidate.video_id}`}
-                  width={960}
-                  height={540}
-                  className="h-full w-full object-contain"
-                  onError={(e) => {
-                    // Browser normalizes `img.src` to an absolute URL. Compare
-                    // normalized URLs so a failed local keyframe URL is never
-                    // assigned to itself repeatedly (which would hammer the API).
-                    const fallback = new URL(
-                      getKeyframeImageUrl(
-                        candidate.video_id,
-                        candidate.frame_id,
-                        candidate.metadata?.keyframe_index
-                      ),
-                      window.location.href
-                    ).href;
-                    if (e.currentTarget.src !== fallback) {
-                      e.currentTarget.src = fallback;
-                    } else {
-                      e.currentTarget.onerror = null;
-                    }
-                  }}
+          </div>
+        </header>
+
+        {/* Modal Lightbox Body */}
+        <div className="overflow-y-auto p-4 sm:p-5">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+            <div className="space-y-3">
+              <div className="relative flex aspect-video flex-col items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-950 shadow-sm">
+                {previewMode === 'youtube' && youtubeId ? (
+                  <iframe
+                    title={`Khung ${candidate.frame_id} của video ${candidate.video_id}`}
+                    src={`https://www.youtube.com/embed/${youtubeId}?start=${Math.floor(candidate.timestamp || 0)}&autoplay=1`}
+                    className="h-full w-full"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                  />
+                ) : (
+                  <div className="relative h-full w-full">
+                    <img
+                      src={
+                        withFreshKeyframeImageUrl(candidate.thumbnail_url ||
+                        (candidate.image_path?.startsWith('http://') || candidate.image_path?.startsWith('https://')
+                          ? candidate.image_path
+                          : getKeyframeImageUrl(
+                              candidate.video_id,
+                              candidate.frame_id,
+                              candidate.metadata?.keyframe_index
+                            )))
+                      }
+                      alt={`Khung ${candidate.frame_id} của ${candidate.video_id}`}
+                      width={960}
+                      height={540}
+                      className="h-full w-full object-contain"
+                      onError={(e) => {
+                        const fallback = new URL(
+                          getKeyframeImageUrl(
+                            candidate.video_id,
+                            candidate.frame_id,
+                            candidate.metadata?.keyframe_index
+                          ),
+                          window.location.href
+                        ).href;
+                        if (e.currentTarget.src !== fallback) {
+                          e.currentTarget.src = fallback;
+                        } else {
+                          e.currentTarget.onerror = null;
+                        }
+                      }}
+                    />
+                  </div>
+                )}
+
+                {youtubeId && (
+                  <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded bg-black/70 p-1 backdrop-blur-sm">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode('frame')}
+                      className={`flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        previewMode === 'frame'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <ImageIcon className="h-3 w-3" />
+                      Ảnh khung hình
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode('youtube')}
+                      className={`flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        previewMode === 'youtube'
+                          ? 'bg-red-600 text-white'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <Tv className="h-3 w-3" />
+                      YouTube ({formatTime(candidate.timestamp)})
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
+                <SurroundingFrames
+                  videoId={candidate.video_id}
+                  frameId={candidate.frame_id}
+                  keyframeIndex={candidate.metadata?.keyframe_index}
+                  onSelectFrame={onSelectFrame}
                 />
               </div>
-            )}
-
-            {youtubeId && (
-              <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded bg-black/70 p-1 backdrop-blur-sm">
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode('frame')}
-                  className={`flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                    previewMode === 'frame'
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <ImageIcon className="h-3 w-3" />
-                  Ảnh khung hình
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode('youtube')}
-                  className={`flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                    previewMode === 'youtube'
-                      ? 'bg-red-600 text-white'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <Tv className="h-3 w-3" />
-                  YouTube ({formatTime(candidate.timestamp)})
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="self-start rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
-            <div className="flex items-end justify-between border-b border-slate-100 pb-3">
-              <span className="text-xs font-medium text-slate-500">Điểm tổng</span>
-              <span className="font-mono text-2xl font-bold text-blue-600">
-                {scoreAvailable ? `${(finalScore * 100).toFixed(1)}%` : '—'}
-              </span>
             </div>
-            <dl className="grid grid-cols-2 gap-3 pt-3 text-xs">
-              <div>
-                <dt className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
-                  Xếp hạng
-                </dt>
-                <dd className="mt-1 font-mono font-semibold text-slate-900">
-                  #{candidate.rank || 1}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
-                  Nguồn
-                </dt>
-                <dd className="mt-1 font-medium capitalize text-slate-900">
-                  {candidate.metadata?.retrieval_backend || candidate.source || 'visual'}
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </div>
 
-        <div className="bg-white p-3 sm:p-4">
-          <SurroundingFrames
-            videoId={candidate.video_id}
-            frameId={candidate.frame_id}
-            keyframeIndex={candidate.metadata?.keyframe_index}
-            onSelectFrame={onSelectFrame}
-          />
-        </div>
-
-        <div className="space-y-3 bg-white p-3 sm:p-4">
-          <Tabs
-            tabs={tabs}
-            activeTab={activeTab}
-            onChange={(id) =>
-              setActiveTab(id as 'scores' | 'caption' | 'ocr' | 'objects' | 'metadata')
-            }
-            size="sm"
-          />
-
-          <div className="min-h-[140px] pt-2">
-            {activeTab === 'scores' && <ScoreBreakdown candidate={candidate} />}
-
-            {activeTab === 'caption' && (
-              <div className="space-y-3">
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-800 font-medium">
-                  {mainCaptionText}
+            {/* Right Column: Refined Unified Inspector Column */}
+            <div className="max-h-[calc(94vh-8.5rem)] space-y-3 overflow-y-auto pr-2">
+              {/* Card 1: Score & Rank Overview */}
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-blue-50 px-2 py-0.5 font-mono text-[11px] font-bold text-blue-700">
+                      #{candidate.rank || 1}
+                    </span>
+                    <span className="text-xs font-semibold text-slate-800">
+                      <span>Điểm số</span> <span className="font-normal text-slate-400">· Xếp hạng</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xl font-bold text-blue-600">
+                      {scoreAvailable ? `${(finalScore * 100).toFixed(1)}%` : '—'}
+                    </span>
+                    <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 uppercase">
+                      {candidate.metadata?.retrieval_backend || candidate.source || 'visual'}
+                    </span>
+                  </div>
                 </div>
 
+                <div className="pt-2.5">
+                  <ScoreBreakdown candidate={candidate} />
+                </div>
+              </div>
+
+              {/* Card 2: Extracted DB Document Fields (Unified, Refined, Exact DB Names) */}
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs space-y-3">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 border-b border-slate-100 pb-2">
+                  <FileText className="h-3.5 w-3.5 text-blue-600" />
+                  <span>Database Extract &amp; Fields</span>
+                </div>
+
+                {/* caption.caption */}
+                <div className="space-y-1">
+                  <div className="font-mono text-[10px] font-semibold text-slate-500">
+                    caption.caption
+                  </div>
+                  <div className="rounded-md border border-slate-100 bg-slate-50/70 p-2.5 text-xs font-normal leading-relaxed text-slate-800">
+                    {mainCaptionText}
+                  </div>
+                </div>
+
+                {/* caption.scene */}
                 {sceneList.length > 0 && (
                   <div className="space-y-1">
-                    <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                      Bối cảnh (Scene)
-                    </span>
+                    <div className="font-mono text-[10px] font-semibold text-slate-500">
+                      caption.scene
+                    </div>
                     <div className="flex flex-wrap gap-1.5">
                       {sceneList.map((s, idx) => (
                         <span
                           key={idx}
-                          className="rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] text-blue-700"
+                          className="rounded border border-amber-200 bg-amber-50/80 px-2 py-0.5 font-mono text-[10px] text-amber-800"
                         >
                           {s}
                         </span>
@@ -320,34 +480,18 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
                   </div>
                 )}
 
-                {actionsList.length > 0 && (
-                  <div className="space-y-1">
-                    <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                      Hành động (Actions)
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {actionsList.map((a, idx) => (
-                        <span
-                          key={idx}
-                          className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] text-emerald-700"
-                        >
-                          {a}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
+                {/* caption.unique_clues */}
                 {uniqueCluesList.length > 0 && (
                   <div className="space-y-1">
-                    <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                      Dấu hiệu đặc biệt (Unique Clues)
-                    </span>
+                    <div className="flex items-center justify-between font-mono text-[10px] font-semibold text-slate-500">
+                      <span>caption.unique_clues</span>
+                      <span className="text-[9px] text-slate-400 font-normal">{uniqueCluesList.length} items</span>
+                    </div>
                     <div className="flex flex-wrap gap-1.5">
                       {uniqueCluesList.map((c, idx) => (
                         <span
                           key={idx}
-                          className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] text-amber-800"
+                          className="rounded border border-rose-200 bg-rose-50/80 px-2 py-0.5 font-mono text-[10px] text-rose-800"
                         >
                           {c}
                         </span>
@@ -356,16 +500,18 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
                   </div>
                 )}
 
+                {/* caption.relations */}
                 {relationsList.length > 0 && (
                   <div className="space-y-1">
-                    <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                      Mối quan hệ (Relations)
-                    </span>
+                    <div className="flex items-center justify-between font-mono text-[10px] font-semibold text-slate-500">
+                      <span>caption.relations</span>
+                      <span className="text-[9px] text-slate-400 font-normal">{relationsList.length} items</span>
+                    </div>
                     <div className="flex flex-wrap gap-1.5">
                       {relationsList.map((r, idx) => (
                         <span
                           key={idx}
-                          className="rounded-full bg-purple-50 border border-purple-200 px-2.5 py-0.5 text-[11px] text-purple-700"
+                          className="rounded border border-purple-200 bg-purple-50/80 px-2 py-0.5 font-mono text-[10px] text-purple-800"
                         >
                           {r}
                         </span>
@@ -373,63 +519,82 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
                     </div>
                   </div>
                 )}
-              </div>
-            )}
 
-            {activeTab === 'ocr' && (
-              <div className="space-y-3">
-                {ocrConcatText ? (
-                  <>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                        Văn bản nhận diện (OCR Concat)
-                      </span>
+                {/* caption.actions */}
+                {actionsList.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between font-mono text-[10px] font-semibold text-slate-500">
+                      <span>caption.actions</span>
+                      <span className="text-[9px] text-slate-400 font-normal">{actionsList.length} items</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {actionsList.map((a, idx) => (
+                        <span
+                          key={idx}
+                          className="rounded border border-blue-200 bg-blue-50/80 px-2 py-0.5 font-mono text-[10px] text-blue-800"
+                        >
+                          {a}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* object.objects_list */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between font-mono text-[10px] font-semibold text-slate-500">
+                    <span>object.objects_list</span>
+                    <span className="text-[9px] text-slate-400 font-normal">{detectedObjectsList.length} items</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {detectedObjectsList.length > 0 ? (
+                      detectedObjectsList.map((object, idx) => (
+                        <span
+                          key={idx}
+                          className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-800"
+                        >
+                          {object}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-[10px] italic text-slate-400">Chưa ghi nhận vật thể nào.</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* ocr.ocr_concat */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between font-mono text-[10px] font-semibold text-slate-500">
+                    <span>ocr.ocr_concat</span>
+                    {ocrConcatText && (
                       <button
                         type="button"
                         onClick={handleCopyOcr}
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700"
+                        className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-blue-600 hover:text-blue-700"
                       >
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>{copiedOcr ? 'Đã sao chép' : 'Sao chép văn bản'}</span>
+                        <Copy className="h-3 w-3" />
+                        <span>{copiedOcr ? 'Đã chép' : 'Sao chép'}</span>
                       </button>
-                    </div>
-                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-900 leading-relaxed">
+                    )}
+                  </div>
+                  {ocrConcatText ? (
+                    <div className="rounded-md border border-slate-100 bg-slate-50/70 p-2 font-mono text-[11px] leading-relaxed text-slate-900">
                       {ocrConcatText}
                     </div>
-                  </>
-                ) : (
-                  <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center text-xs text-slate-400">
-                    Không ghi nhận văn bản OCR cho khung hình này.
-                  </div>
-                )}
-              </div>
-            )}
-
-            {activeTab === 'objects' && (
-              <div className="space-y-2">
-                <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                  Danh sách vật thể phát hiện
-                </span>
-                <div className="flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs">
-                  {detectedObjectsList.length > 0 ? (
-                    detectedObjectsList.map((object, idx) => (
-                      <span
-                        key={idx}
-                        className="rounded border border-slate-200 bg-white px-2 py-1 text-slate-800 shadow-2xs font-medium"
-                      >
-                        {object}
-                      </span>
-                    ))
                   ) : (
-                    <span className="text-slate-400">Chưa ghi nhận vật thể nào.</span>
+                    <span className="text-[10px] italic text-slate-400">Không ghi nhận văn bản OCR cho khung hình này.</span>
                   )}
                 </div>
               </div>
-            )}
 
-            {activeTab === 'metadata' && (
-              <div className="space-y-3 font-mono text-xs">
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+              {/* Card 3: Metadata & Database Record */}
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs space-y-2 font-mono text-[10px]">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 border-b border-slate-100 pb-2 font-sans">
+                  <Layers className="h-3.5 w-3.5 text-slate-600" />
+                  <span>Metadata &amp; Database Index</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-slate-700">
                   <div>
                     <span className="text-slate-400">video_id:</span> {candidate.video_id}
                   </div>
@@ -440,23 +605,14 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
                     <span className="text-slate-400">timestamp:</span> {timestampAvailable ? `${candidate.timestamp}s` : '—'}
                   </div>
                   <div>
-                    <span className="text-slate-400">retrieval_backend:</span>{' '}
+                    <span className="text-slate-400">backend:</span>{' '}
                     <span className="font-semibold text-blue-600">
                       {candidate.metadata?.retrieval_backend || candidate.source}
                     </span>
                   </div>
                   {candidate.metadata?.embedding_model && (
-                    <div>
-                      <span className="text-slate-400">embedding_model:</span>{' '}
-                      {candidate.metadata.embedding_model}
-                    </div>
-                  )}
-                  {candidate.metadata?.embedding_mode && (
-                    <div>
-                      <span className="text-slate-400">embedding_mode:</span>{' '}
-                      <span className={candidate.metadata.embedding_mode === 'fake' ? 'text-amber-600 font-semibold' : 'text-emerald-600'}>
-                        {candidate.metadata.embedding_mode}
-                      </span>
+                    <div className="col-span-2">
+                      <span className="text-slate-400">model:</span> {candidate.metadata.embedding_model}
                     </div>
                   )}
                   {candidate.metadata?.point_id && (
@@ -466,15 +622,29 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
                   )}
                   {candidate.metadata?.full_keyframe_id && (
                     <div>
-                      <span className="text-slate-400">full_keyframe_id:</span> {String(candidate.metadata.full_keyframe_id)}
+                      <span className="text-slate-400">keyframe_id:</span> {String(candidate.metadata.full_keyframe_id)}
                     </div>
                   )}
                 </div>
               </div>
-            )}
+            </div>
           </div>
         </div>
-      </div>
-    </Panel>
+
+        {/* Modal Lightbox Footer Hint */}
+        <footer className="flex shrink-0 items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-2 text-[11px] text-slate-500 font-mono">
+          <div className="flex items-center gap-3">
+            <span><strong className="text-slate-700">Esc</strong> Đóng</span>
+            <span>·</span>
+            <span><strong className="text-slate-700">← / →</strong> Candidate trước/sau</span>
+            <span>·</span>
+            <span><strong className="text-slate-700">Enter</strong> Thêm vào nộp bài</span>
+          </div>
+          <div className="hidden sm:block text-slate-400">
+            {candidate.video_id} · Frame #{candidate.frame_id}
+          </div>
+        </footer>
+      </section>
+    </div>
   );
 };

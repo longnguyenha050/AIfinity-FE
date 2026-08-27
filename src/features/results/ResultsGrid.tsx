@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Candidate } from '../../api/types';
-import { ResultCard } from './ResultCard';
+import { groupCandidatesByVideo } from './groupCandidatesByVideo';
+import { VideoFramesDialog } from './VideoFramesDialog';
+import { VideoResultCard } from './VideoResultCard';
 
 export interface ResultsGridProps {
   candidates: Candidate[];
@@ -26,11 +28,15 @@ export const ResultsGrid: React.FC<ResultsGridProps> = ({
   acceptedIds = [],
   rejectedCandidates = [],
   rejectedIds = [],
-  density = 'comfortable',
   isDebugMode = false,
 }) => {
   const activeAccepted = acceptedIds.length > 0 ? acceptedIds : acceptedCandidates;
   const activeRejected = rejectedIds.length > 0 ? rejectedIds : rejectedCandidates;
+  const videoGroups = useMemo(() => groupCandidatesByVideo(candidates), [candidates]);
+  const acceptedSet = useMemo(() => new Set(activeAccepted), [activeAccepted]);
+  const rejectedSet = useMemo(() => new Set(activeRejected), [activeRejected]);
+  const [openVideoId, setOpenVideoId] = useState<string | null>(null);
+  const closeVideoDialog = useCallback(() => setOpenVideoId(null), []);
 
   if (candidates.length === 0) {
     return (
@@ -43,34 +49,46 @@ export const ResultsGrid: React.FC<ResultsGridProps> = ({
     );
   }
 
-  const gridCols =
-    density === 'compact'
-      ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6'
-      : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4';
+  const openGroup = videoGroups.find((group) => group.videoId === openVideoId);
 
   return (
-    <div className={`grid ${gridCols} gap-4`}>
-      {candidates.map((cand) => {
-        const isSelected = selectedCandidate?.candidate_id === cand.candidate_id;
-        const status = activeAccepted.includes(cand.candidate_id)
-          ? 'accepted'
-          : activeRejected.includes(cand.candidate_id)
-          ? 'rejected'
-          : 'none';
+    <div className="space-y-5">
+      <section aria-labelledby="top-videos-heading" className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h3 id="top-videos-heading" className="text-sm font-semibold text-slate-900">Top videos</h3>
+            <p className="text-[11px] text-slate-500">Chọn một video để xem toàn bộ matching frames.</p>
+          </div>
+          <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 font-mono text-[10px] text-slate-600">
+            {videoGroups.length} videos
+          </span>
+        </div>
 
-        return (
-          <ResultCard
-            key={cand.candidate_id}
-            candidate={cand}
-            isSelected={isSelected}
-            onSelect={onSelectCandidate}
-            onAcceptCandidate={onAcceptCandidate}
-            onRejectCandidate={onRejectCandidate}
-            status={status}
-            isDebugMode={isDebugMode}
-          />
-        );
-      })}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+          {videoGroups.map((group) => (
+            <VideoResultCard
+              key={group.videoId}
+              group={group}
+              isSelected={group.videoId === openVideoId || group.videoId === selectedCandidate?.video_id}
+              onSelect={setOpenVideoId}
+            />
+          ))}
+        </div>
+      </section>
+
+      {openGroup ? (
+        <VideoFramesDialog
+          group={openGroup}
+          selectedCandidate={selectedCandidate}
+          acceptedIds={acceptedSet}
+          rejectedIds={rejectedSet}
+          onClose={closeVideoDialog}
+          onSelectCandidate={onSelectCandidate}
+          onAcceptCandidate={onAcceptCandidate}
+          onRejectCandidate={onRejectCandidate}
+          isDebugMode={isDebugMode}
+        />
+      ) : null}
     </div>
   );
 };

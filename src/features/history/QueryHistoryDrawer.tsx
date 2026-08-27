@@ -41,7 +41,7 @@ export function QueryHistoryDrawer({ isOpen, records, isLoading, onClose, onSele
               onClick={() => onSelect(record)}
             >
               <div className="mb-1 flex items-center justify-between gap-3 text-xs text-slate-500">
-                <span>{record.task_type ?? 'KIS'}</span>
+                <span>{record.task_type ?? 'KIS'} · {(record.language ?? 'vi').toUpperCase()}</span>
                 <span>{DATE_FORMAT.format(new Date(record.created_at))}</span>
               </div>
               <p className="line-clamp-2 text-sm font-medium text-slate-800">{record.raw_query}</p>

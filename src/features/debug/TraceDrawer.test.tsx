@@ -1,13 +1,15 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { QueryTraceResponse } from '../../api/types';
-import { TraceDrawer } from './TraceDrawer';
+import { TraceDrawer, WorkflowTimeline } from './TraceDrawer';
 
 const mockTraceData: QueryTraceResponse = {
   query_id: 'test-query-uuid-1234',
   state: 'COMPLETED',
   mode: 'auto',
   version: 2,
+  created_at: '2026-08-17T12:00:00Z',
+  search_completed_at: '2026-08-17T12:00:07.100Z',
   search_duration_ms: 240,
   query_understanding_latency_ms: 31,
   parsed_query: {
@@ -15,12 +17,12 @@ const mockTraceData: QueryTraceResponse = {
     caption_caption_queries: ['người mặc áo đỏ đi xe đạp'], caption_scene_queries: ['đường phố'],
     caption_actions: ['đạp xe'], caption_relations: ['người cạnh xe đạp'],
     caption_unique_clues: ['áo đỏ'], events: ['người đi qua'], ocr_queries: ['Vinamilk'],
-    object_queries: ['person', 'bicycle'], understanding_source: 'llm', confidence: 0.91,
+    object_queries: ['person', 'bicycle'], understanding_source: 'llm', understanding_model: 'azure_foundry:gpt-5.6-luna', confidence: 0.91,
     search_strategy: { visual: true, caption: true, ocr: false, asr: false, object: true },
   },
   engine_traces: [
-    { engine: 'visual', retrieval_mode: 'live', engine_latency_ms: 124.5, result_count: 50 },
-    { engine: 'caption', retrieval_mode: 'fake', engine_latency_ms: 45.2, result_count: 20, embedding_mode: 'fake' },
+    { engine: 'visual', retrieval_mode: 'live', engine_latency_ms: 124.5, result_count: 50, database: 'qdrant:embeddings[siglip2]' },
+    { engine: 'caption_qwen', retrieval_mode: 'fake', engine_latency_ms: 45.2, result_count: 20, embedding_mode: 'fake', database: 'qdrant:embeddings[caption]' },
   ],
   audit_log: [
     { state: 'CREATED', timestamp: '2026-08-17T12:00:00Z', action: 'create' },
@@ -34,18 +36,23 @@ describe('TraceDrawer inline debug console', () => {
   it('keeps runtime summary visible while its details are collapsed', () => {
     render(<TraceDrawer isOpen={false} onToggle={vi.fn()} traceData={mockTraceData} />);
     expect(screen.getByText('Debug & Runtime')).toBeInTheDocument();
+    expect(screen.getByText('Total: 7.1s')).toBeInTheDocument();
+    expect(screen.getByText('Pipeline: 240ms')).toBeInTheDocument();
     expect(screen.getByText('1/2 engines')).toBeInTheDocument();
-    expect(screen.getByText('Hoàn tất')).toBeInTheDocument();
+    expect(screen.getByText('70 hits')).toBeInTheDocument();
     expect(screen.queryByText('Execution Plan')).not.toBeInTheDocument();
   });
 
   it('renders trace details and toggles from the inline heading', () => {
     const onToggle = vi.fn();
     render(<TraceDrawer isOpen onToggle={onToggle} traceData={mockTraceData} />);
-    expect(screen.getByText('Execution Plan')).toBeInTheDocument();
-    expect(screen.getByText('Workflow Timeline')).toBeInTheDocument();
-    expect(screen.getByText('Engine Runtime')).toBeInTheDocument();
-    expect(screen.getByText('visual')).toBeInTheDocument();
+    expect(screen.getByText('Retrieval Plan & Runtime')).toBeInTheDocument();
+    expect(screen.getByText('Query Understanding')).toBeInTheDocument();
+    expect(screen.getByText('azure_foundry:gpt-5.6-luna')).toBeInTheDocument();
+    expect(screen.getByText('siglip')).toBeInTheDocument();
+    expect(screen.getByText('caption_qwen')).toBeInTheDocument();
+    expect(screen.getByText('qdrant:embeddings[siglip2]')).toBeInTheDocument();
+    expect(screen.getByText('qdrant:embeddings[caption]')).toBeInTheDocument();
     expect(screen.getByText('fake embed')).toBeInTheDocument();
     expect(screen.getByText('raw_query')).toBeInTheDocument();
     expect(screen.getByText('caption.caption')).toBeInTheDocument();
@@ -54,9 +61,6 @@ describe('TraceDrawer inline debug console', () => {
     expect(screen.getByText('vector: caption')).toBeInTheDocument();
     expect(screen.getByText('object.objects_list')).toBeInTheDocument();
     expect(screen.getByText('person · bicycle')).toBeInTheDocument();
-    expect(screen.getByText('Query understanding')).toBeInTheDocument();
-    expect(screen.getByText('Search pipeline')).toBeInTheDocument();
-    expect(screen.getByText('Đã phân tích')).toBeInTheDocument();
     expect(screen.queryByText('91%')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Debug & Runtime/i }));
@@ -68,12 +72,32 @@ describe('TraceDrawer inline debug console', () => {
     expect(screen.getByText('Chưa có dữ liệu trace cho truy vấn này.')).toBeInTheDocument();
   });
 
-  it('prioritizes a warning in the operational summary', () => {
-    render(<TraceDrawer isOpen={false} onToggle={vi.fn()} traceData={{
-      ...mockTraceData,
-      state: 'COMPLETED_WITH_ERRORS',
-      engine_traces: [{ ...mockTraceData.engine_traces![0], retrieval_mode: 'fallback', fallback_reason: 'Database timeout' }],
-    }} />);
-    expect(screen.getByText('Có cảnh báo')).toBeInTheDocument();
+  it('renders backend enhancement states and skipped engine traces', () => {
+    const { rerender } = render(
+      <TraceDrawer
+        isOpen
+        onToggle={vi.fn()}
+        traceData={{
+          ...mockTraceData,
+          engine_traces: [
+            { engine: 'vlm_reranker', retrieval_mode: 'skipped', engine_latency_ms: 0, result_count: 0 },
+          ],
+          audit_log: [],
+        }}
+      />
+    );
+
+    expect(screen.getByText('skipped')).toBeInTheDocument();
+    rerender(
+      <WorkflowTimeline
+        auditLog={[
+          { state: 'ENHANCED', timestamp: '2026-08-17T12:00:01Z', action: 'enhance' },
+          { state: 'PENDING_ENHANCEMENT_REVIEW', timestamp: '2026-08-17T12:00:02Z', action: 'review' },
+        ]}
+      />
+    );
+    expect(screen.getByText('Đã tăng cường')).toBeInTheDocument();
+    expect(screen.getByText('Chờ duyệt tăng cường')).toBeInTheDocument();
   });
+
 });

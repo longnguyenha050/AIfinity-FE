@@ -1,47 +1,90 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { Candidate } from '../../api/types';
 import { ResultsGrid } from './ResultsGrid';
-import { Candidate } from '../../api/types';
 
-describe('ResultsGrid Component', () => {
-  const mockCandidates: Candidate[] = [
-    {
-      candidate_id: 'cand_v1_100',
-      keyframe_id: 'v1/0100',
-      video_id: 'L01_V001',
-      frame_id: 100,
-      timestamp: 4.0,
-      source: 'visual',
-      score: 0.92,
-      final_score: 0.92,
-      rank: 1,
-      metadata: { watch_url: 'https://youtube.com/watch?v=abc123' },
-    },
+const makeCandidate = (
+  candidateId: string,
+  videoId: string,
+  frameId: number,
+  timestamp: number,
+  rank: number
+): Candidate => ({
+  candidate_id: candidateId,
+  keyframe_id: `${videoId}/${frameId}`,
+  video_id: videoId,
+  frame_id: frameId,
+  timestamp,
+  source: 'visual',
+  score: 1 - rank / 100,
+  rank,
+  metadata: {},
+});
+
+describe('ResultsGrid', () => {
+  const candidates = [
+    makeCandidate('cand_v1_100', 'L01_V001', 100, 8, 1),
+    makeCandidate('cand_v1_50', 'L01_V001', 50, 3, 4),
+    makeCandidate('cand_v2_300', 'L02_V002', 300, 12, 2),
   ];
 
-  it('renders candidates list properly', () => {
-    const onSelectCandidate = vi.fn();
+  it('groups top videos and shows each selected video frame in timestamp order', () => {
     render(
       <ResultsGrid
-        candidates={mockCandidates}
-        selectedCandidate={mockCandidates[0]}
-        onSelectCandidate={onSelectCandidate}
+        candidates={candidates}
+        selectedCandidate={candidates[0]}
+        onSelectCandidate={vi.fn()}
         onAcceptCandidate={vi.fn()}
         onRejectCandidate={vi.fn()}
-        acceptedIds={[]}
-        rejectedIds={[]}
       />
     );
 
-    expect(screen.getByText('L01_V001')).toBeInTheDocument();
-    expect(screen.getByText('Backend rank')).toBeInTheDocument();
-    expect(screen.getByText('Đang tải frame…')).toBeInTheDocument();
-    const image = screen.getByRole('img');
-    expect(image).toHaveAttribute(
-      'src',
-      '/api/v1/keyframes/L01_V001/100/image?image_revision=20260820'
+    expect(screen.getByText('2 videos')).toBeInTheDocument();
+    expect(screen.getByText('2 matching frames')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /video L01_V001/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const frame50 = screen.getByText(/Frame 50/);
+    const frame100 = screen.getByText(/Frame 100/);
+    expect(
+      frame50.compareDocumentPosition(frame100) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Đóng danh sách frame/i }));
+    fireEvent.click(screen.getByRole('button', { name: /video L02_V002/i }));
+    expect(screen.getByText(/Frame 300/)).toBeInTheDocument();
+    expect(screen.queryByText(/Frame 50/)).not.toBeInTheDocument();
+  });
+
+  it('keeps frame selection at candidate level', () => {
+    const onSelectCandidate = vi.fn();
+    render(
+      <ResultsGrid
+        candidates={candidates}
+        selectedCandidate={candidates[0]}
+        onSelectCandidate={onSelectCandidate}
+      />
     );
-    fireEvent.error(image);
-    expect(screen.getByText('Không tải được frame')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /video L01_V001/i }));
+    fireEvent.click(screen.getByText(/Frame 50/));
+    expect(onSelectCandidate).toHaveBeenCalledWith(candidates[1]);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('supports closing video frames dialog with Escape key when no candidate is selected', () => {
+    render(
+      <ResultsGrid
+        candidates={candidates}
+        selectedCandidate={null}
+        onSelectCandidate={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /video L01_V001/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

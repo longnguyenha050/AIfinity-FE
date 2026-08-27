@@ -10,6 +10,13 @@ export interface SubmissionTrayProps {
   onClearAll?: () => void;
 }
 
+export const sanitizeVideoIdForSubmission = (videoId: string): string => {
+  if (!videoId) return '';
+  return videoId.trim().replace(/^L(\d+)_?[a-eA-E]?_V(\d+)$/i, (_, batch, video) => {
+    return `L${batch.padStart(2, '0')}_V${video.padStart(3, '0')}`;
+  });
+};
+
 const escapeCsvCell = (value: string | number) => {
   const text = String(value);
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
@@ -21,17 +28,17 @@ export const buildSubmissionCsv = (taskType: TaskType, entries: SubmissionEntry[
     const taskEntries = entries.filter(
       (entry): entry is Extract<SubmissionEntry, { task_type: 'KIS' }> => entry.task_type === 'KIS'
     );
-    rows = taskEntries.map((entry) => [entry.video_id, entry.frame_id]);
+    rows = taskEntries.map((entry) => [sanitizeVideoIdForSubmission(entry.video_id), entry.frame_id]);
   } else if (taskType === 'QA') {
     const taskEntries = entries.filter(
       (entry): entry is Extract<SubmissionEntry, { task_type: 'QA' }> => entry.task_type === 'QA'
     );
-    rows = taskEntries.map((entry) => [entry.video_id, entry.frame_id, entry.answer]);
+    rows = taskEntries.map((entry) => [sanitizeVideoIdForSubmission(entry.video_id), entry.frame_id, entry.answer]);
   } else {
     const taskEntries = entries.filter(
       (entry): entry is Extract<SubmissionEntry, { task_type: 'TRAKE' }> => entry.task_type === 'TRAKE'
     );
-    rows = taskEntries.map((entry) => [entry.video_id, ...entry.frame_ids]);
+    rows = taskEntries.map((entry) => [sanitizeVideoIdForSubmission(entry.video_id), ...entry.frame_ids]);
   }
   if (rows.length === 0) return null;
 
@@ -111,7 +118,7 @@ export const SubmissionTray = ({
                   {index + 1}
                 </span>
                 <div className="min-w-0 text-xs">
-                  <div className="font-semibold text-slate-900">{entry.task_type} · {entry.video_id}</div>
+                  <div className="font-semibold text-slate-900">{entry.task_type} · {sanitizeVideoIdForSubmission(entry.video_id)}</div>
                   <div className="truncate font-mono text-[11px] text-slate-500">{describeEntry(entry)}</div>
                 </div>
               </div>

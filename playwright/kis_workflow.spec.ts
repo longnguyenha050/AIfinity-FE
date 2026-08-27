@@ -17,6 +17,7 @@ test.describe('AIC 2026 - KIS (Known Item Search) Workflow', () => {
     await page.click('button:has-text("Tìm kiếm")');
 
     await expect(page.getByText('L01_V001').first()).toBeVisible();
+    await page.getByRole('button', { name: /L01_V001.*1 matching frame/ }).click();
     await expect(page.getByText(/Frame 505/).first()).toBeVisible();
   });
 
@@ -25,6 +26,7 @@ test.describe('AIC 2026 - KIS (Known Item Search) Workflow', () => {
     await page.goto('/?query_id=query-e2e');
 
     await expect(page.getByText('L01_V001').first()).toBeVisible();
+    await page.getByRole('button', { name: /L01_V001.*1 matching frame/ }).click();
     await expect(page.getByText(/Frame 505/).first()).toBeVisible();
     await expect(page.locator('textarea')).toHaveValue('test query');
   });

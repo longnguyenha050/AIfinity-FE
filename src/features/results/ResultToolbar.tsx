@@ -1,34 +1,42 @@
 import React from 'react';
 import { ArrowUpDown, Grid, LayoutGrid } from 'lucide-react';
+import type { RerankMode } from '../../api/types';
 
 export interface ResultToolbarProps {
-  totalResults: number;
-  sortBy: 'final_score' | 'fused_score' | 'llm_score' | 'rank';
-  setSortBy: (sort: 'final_score' | 'fused_score' | 'llm_score' | 'rank') => void;
+  totalFrames: number;
+  totalVideos: number;
+  sortBy: 'final_score' | 'fused_score' | 'llm_score' | 'vlm_score' | 'rank';
+  setSortBy: (sort: 'final_score' | 'fused_score' | 'llm_score' | 'vlm_score' | 'rank') => void;
+  rerankMode?: RerankMode;
+  availableEngines?: string[];
   selectedEngineFilter?: string;
   selectedEngine?: string;
   setSelectedEngineFilter?: (engine: string) => void;
   setSelectedEngine?: (engine: string) => void;
-  hideDuplicates: boolean;
-  setHideDuplicates: (hide: boolean) => void;
   density?: 'comfortable' | 'compact';
   setDensity?: (d: 'comfortable' | 'compact') => void;
 }
 
 export const ResultToolbar: React.FC<ResultToolbarProps> = ({
-  totalResults,
+  totalFrames,
+  totalVideos,
   sortBy,
   setSortBy,
   selectedEngineFilter = 'all',
   selectedEngine = 'all',
   setSelectedEngineFilter,
   setSelectedEngine,
-  hideDuplicates,
-  setHideDuplicates,
   density = 'comfortable',
   setDensity,
+  rerankMode = 'off',
+  availableEngines = [],
 }) => {
   const currentEngine = selectedEngine !== 'all' ? selectedEngine : selectedEngineFilter;
+  const knownEngineOrder = ['visual', 'caption', 'ocr', 'object', 'asr'];
+  const engineOptions = [
+    ...knownEngineOrder.filter((engine) => availableEngines.includes(engine)),
+    ...availableEngines.filter((engine) => !knownEngineOrder.includes(engine)),
+  ];
   const handleEngineChange = (val: string) => {
     if (setSelectedEngine) setSelectedEngine(val);
     if (setSelectedEngineFilter) setSelectedEngineFilter(val);
@@ -39,7 +47,7 @@ export const ResultToolbar: React.FC<ResultToolbarProps> = ({
       <div className="flex items-center gap-2">
         <h2 className="font-semibold text-slate-900 text-sm">Results</h2>
         <span className="bg-slate-100 text-slate-700 font-medium px-2 py-0.5 rounded-full border border-slate-200">
-          {totalResults}
+          {totalVideos} videos · {totalFrames} frames
         </span>
       </div>
 
@@ -56,7 +64,12 @@ export const ResultToolbar: React.FC<ResultToolbarProps> = ({
             className="bg-slate-50 border border-slate-200 text-slate-900 rounded px-2 py-1 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30"
           >
             <option value="final_score">Final ranking</option>
-            <option value="llm_score">LLM score</option>
+            {(rerankMode === 'text' || rerankMode === 'hybrid') && (
+              <option value="llm_score">LLM score</option>
+            )}
+            {(rerankMode === 'vlm' || rerankMode === 'hybrid') && (
+              <option value="vlm_score">VLM score</option>
+            )}
             <option value="fused_score">RRF fusion (raw)</option>
             <option value="rank">Backend rank</option>
           </select>
@@ -73,23 +86,13 @@ export const ResultToolbar: React.FC<ResultToolbarProps> = ({
             className="bg-slate-50 border border-slate-200 text-slate-900 rounded px-2 py-1 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30 capitalize"
           >
             <option value="all">All Engines</option>
-            <option value="visual">Visual</option>
-            <option value="caption">Caption</option>
-            <option value="ocr">OCR</option>
-            <option value="object">Object</option>
+            {engineOptions.map((engine) => (
+              <option key={engine} value={engine}>
+                {engine === 'asr' ? 'ASR' : engine.charAt(0).toUpperCase() + engine.slice(1)}
+              </option>
+            ))}
           </select>
         </div>
-
-        {/* Hide Near Duplicates Checkbox */}
-        <label className="flex items-center gap-1.5 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={hideDuplicates}
-            onChange={(e) => setHideDuplicates(e.target.checked)}
-            className="rounded text-blue-600 focus:ring-blue-500"
-          />
-          <span>Hide Near Duplicates</span>
-        </label>
 
         {/* Density View Toggle */}
         {setDensity && (

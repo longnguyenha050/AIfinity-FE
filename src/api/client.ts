@@ -100,6 +100,12 @@ export const api = {
       body: JSON.stringify({ version }),
     }),
 
+  rerunQuery: (queryId: string, parsedQuery: ParsedQuery): Promise<QueryStateRecord> =>
+    request<QueryStateRecord>(`/queries/${queryId}/rerun`, {
+      method: "POST",
+      body: JSON.stringify({ parsed_query: parsedQuery }),
+    }),
+
   executeApprovedQuery: (queryId: string): Promise<WorkflowResult> =>
     request<WorkflowResult>(`/queries/${queryId}/execute`, {
       method: "POST",
@@ -111,8 +117,8 @@ export const api = {
   getKeyframeNeighbors: (
     videoId: string,
     frameId: number,
-    before: number = 5,
-    after: number = 5,
+    before: number = 10,
+    after: number = 10,
     keyframeIndex?: number | null
   ): Promise<KeyframeNeighborsResponse> =>
     request<KeyframeNeighborsResponse>(

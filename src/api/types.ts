@@ -388,6 +388,7 @@ export interface VideoScopedResult {
   cache_status: "hit" | "miss" | "bypass";
   results: KISCandidate[];
   trace: VideoScopedTrace;
+  video_duration_seconds?: number;
 }
 
 export interface QueryStateRecord {

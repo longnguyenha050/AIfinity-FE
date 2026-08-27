@@ -139,7 +139,9 @@ export const ScopedResultsPanel: React.FC<ScopedResultsPanelProps> = memo(({
           </div>
 
           {hasScopedResults && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            <>
+              <RankTimeline result={result} />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
               {result.results.map((candidate) => (
                 <div key={`${candidate.video_id}_${candidate.frame_id}`} className="relative">
                   <ResultCard
@@ -153,7 +155,8 @@ export const ScopedResultsPanel: React.FC<ScopedResultsPanelProps> = memo(({
                   </span>
                 </div>
               ))}
-            </div>
+              </div>
+            </>
           )}
 
           {showTrace && trace && (
@@ -185,6 +188,68 @@ export const ScopedResultsPanel: React.FC<ScopedResultsPanelProps> = memo(({
           )}
         </div>
       )}
+    </div>
+  );
+});
+
+const formatTimeShort = (seconds?: number | null) => {
+  if (seconds == null) return '--:--';
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+};
+
+/** Horizontal timeline placing each ranked frame at its timestamp in the video. */
+const RankTimeline: React.FC<{ result: VideoScopedResult }> = memo(({ result }) => {
+  const duration = result.video_duration_seconds ?? 0;
+  if (duration <= 0 || result.results.length === 0) return null;
+  const maxRank = Math.max(...result.results.map((c) => c.rank ?? 1));
+
+  const rankColor = (rank: number) => {
+    if (rank === 1) return 'bg-red-500';
+    if (rank <= 3) return 'bg-orange-400';
+    return 'bg-amber-300';
+  };
+
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200 bg-white p-2.5">
+      <div className="mb-1 flex items-center justify-between font-mono text-[9px] text-slate-400">
+        <span>0:00</span>
+        <span className="font-semibold text-slate-500">Timeline · vị trí các frame theo thời gian</span>
+        <span>{formatTimeShort(duration)}</span>
+      </div>
+      <div className="relative h-5 rounded-full bg-gradient-to-r from-blue-50 via-slate-100 to-blue-50">
+        {result.results.map((c) => {
+          const rank = c.rank ?? 1;
+          const pct = Math.min(100, Math.max(0, ((c.timestamp ?? 0) / duration) * 100));
+          const t = (rank - 1) / Math.max(1, maxRank - 1); // 0 = top, 1 = lowest
+          const size = Math.max(10, 22 - 10 * t);
+          const opacity = Math.max(0.35, 1 - 0.6 * t);
+          return (
+            <span
+              key={`${c.video_id}_${c.frame_id}`}
+              title={`#${rank} · ${formatTimeShort(c.timestamp)} (${pct.toFixed(0)}% video)`}
+              className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white shadow ${rankColor(rank)}`}
+              style={{ left: `${pct}%`, width: size, height: size, opacity }}
+            />
+          );
+        })}
+      </div>
+      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[9px] text-slate-500">
+        {result.results.slice(0, 8).map((c) => {
+          const rank = c.rank ?? 1;
+          return (
+            <span key={`${c.video_id}_${c.frame_id}`} className="inline-flex items-center gap-1">
+              <span className={`inline-block h-2 w-2 rounded-full ${rankColor(rank)}`} />
+              <span className="text-slate-700">#{rank}</span>
+              <span>{formatTimeShort(c.timestamp)}</span>
+            </span>
+          );
+        })}
+        {result.results.length > 8 && (
+          <span className="text-slate-400">+{result.results.length - 8} more</span>
+        )}
+      </div>
     </div>
   );
 });

@@ -4,6 +4,7 @@ import type { Candidate } from '../../api/types';
 import { lockBodyScroll } from '../../utils/scrollLock';
 import type { VideoResultGroup } from './groupCandidatesByVideo';
 import { ResultCard } from './ResultCard';
+import { ScopedResultsPanel } from './ScopedResultsPanel';
 
 interface VideoFramesDialogProps {
   group: VideoResultGroup;
@@ -15,6 +16,7 @@ interface VideoFramesDialogProps {
   onAcceptCandidate?: (candidate: Candidate) => void;
   onRejectCandidate?: (candidate: Candidate) => void;
   isDebugMode?: boolean;
+  queryId?: string | null;
 }
 
 export const VideoFramesDialog: React.FC<VideoFramesDialogProps> = memo(({
@@ -27,6 +29,7 @@ export const VideoFramesDialog: React.FC<VideoFramesDialogProps> = memo(({
   onAcceptCandidate,
   onRejectCandidate,
   isDebugMode = false,
+  queryId = null,
 }) => {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -118,6 +121,13 @@ export const VideoFramesDialog: React.FC<VideoFramesDialogProps> = memo(({
               );
             })}
           </div>
+          {queryId && (
+            <ScopedResultsPanel
+              queryId={queryId}
+              videoId={group.videoId}
+              isEnabled={Boolean(group.frames.length)}
+            />
+          )}
         </div>
       </section>
     </div>

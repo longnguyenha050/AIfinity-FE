@@ -207,6 +207,8 @@ export interface KISCandidate {
   thumbnail_url?: string | null;
   source?: string | null;
   metadata?: CandidateMetadata;
+  // Video-local rank in a video-scoped run (1..N); absent for global runs.
+  rank?: number | null;
 }
 
 export interface KISResult {
@@ -321,7 +323,73 @@ export interface EngineTraceInfo {
   reasoning_tokens?: number | null;
   model?: string | null;
   estimated_cost_usd?: number | null;
+  // Video-scoped fields
+  scope?: string | null;
+  video_id?: string | null;
+  db_filter?: Record<string, unknown> | null;
 }
+
+// --- Video-scoped retrieval types ---
+
+export interface VideoRetrievalRequest {
+  retrieval_top_k?: number;
+  fusion_top_k?: number;
+  rerank_top_k?: number;
+  rerank_mode?: RerankMode;
+  force_refresh?: boolean;
+}
+
+export interface FusionTrace {
+  rrf_k: number;
+  weights: Record<string, number>;
+  source_counts: Record<string, number>;
+  input_frames: number;
+  output_frames: number;
+}
+
+export interface RerankTrace {
+  mode: RerankMode;
+  model?: string | null;
+  latency_ms: number;
+  input_frames: number;
+  output_frames: number;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  estimated_cost_usd?: number | null;
+}
+
+export interface CandidateCounts {
+  retrieved_by_engine: Record<string, number>;
+  fused_unique_frames: number;
+  reranked_frames: number;
+}
+
+export interface VideoScopedTrace {
+  scope: "video";
+  query_id: string;
+  video_id: string;
+  retrieval_config: Record<string, unknown>;
+  cache_status: "hit" | "miss" | "bypass";
+  started_at: string;
+  completed_at?: string | null;
+  duration_ms: number;
+  engine_traces: EngineTraceInfo[];
+  fusion: FusionTrace;
+  rerank: RerankTrace;
+  candidate_counts: CandidateCounts;
+  error?: string | null;
+  token_usage?: TokenUsageSummary | null;
+}
+
+export interface VideoScopedResult {
+  query_id: string;
+  video_id: string;
+  scope: "video";
+  cache_status: "hit" | "miss" | "bypass";
+  results: KISCandidate[];
+  trace: VideoScopedTrace;
+}
+
 export interface QueryStateRecord {
   query_id: string;
   raw_query: string;

@@ -800,7 +800,6 @@ export default function App() {
               selectedEngine={selectedEngineFilter}
               setSelectedEngine={setSelectedEngineFilter}
             />
-
             <ResultsGrid
               candidates={filteredCandidates}
               selectedCandidate={selectedCandidate}
@@ -809,6 +808,7 @@ export default function App() {
               onRejectCandidate={handleRejectCandidate}
               acceptedIds={acceptedCandidateIds}
               rejectedIds={rejectedCandidateIds}
+              queryId={currentStateRecord?.query_id ?? null}
             />
           </div>
         ) : (

@@ -16,6 +16,7 @@ export interface ResultsGridProps {
   rejectedIds?: string[];
   density?: 'comfortable' | 'compact';
   isDebugMode?: boolean;
+  queryId?: string | null;
 }
 
 export const ResultsGrid: React.FC<ResultsGridProps> = ({
@@ -29,6 +30,7 @@ export const ResultsGrid: React.FC<ResultsGridProps> = ({
   rejectedCandidates = [],
   rejectedIds = [],
   isDebugMode = false,
+  queryId = null,
 }) => {
   const activeAccepted = acceptedIds.length > 0 ? acceptedIds : acceptedCandidates;
   const activeRejected = rejectedIds.length > 0 ? rejectedIds : rejectedCandidates;
@@ -87,6 +89,7 @@ export const ResultsGrid: React.FC<ResultsGridProps> = ({
           onAcceptCandidate={onAcceptCandidate}
           onRejectCandidate={onRejectCandidate}
           isDebugMode={isDebugMode}
+          queryId={queryId}
         />
       ) : null}
     </div>

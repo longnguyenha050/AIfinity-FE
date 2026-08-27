@@ -7,6 +7,8 @@ import {
   QueryTraceResponse,
   WorkflowResult,
   HealthResponse,
+  VideoRetrievalRequest,
+  VideoScopedResult,
 } from "./types";
 
 const BASE_URL = "/api/v1";
@@ -124,4 +126,15 @@ export const api = {
     request<KeyframeNeighborsResponse>(
       `/keyframes/${videoId}/${frameId}/neighbors?before=${before}&after=${after}${keyframeIndex != null ? `&keyframe_index=${keyframeIndex}` : ''}`
     ),
+
+  // Video-scoped deep retrieval
+  retrieveVideoScoped: (
+    queryId: string,
+    videoId: string,
+    data: VideoRetrievalRequest = {}
+  ): Promise<VideoScopedResult> =>
+    request<VideoScopedResult>(`/queries/${queryId}/videos/${encodeURIComponent(videoId)}/retrieve`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
 };

@@ -162,6 +162,48 @@ export const buildSubmissionCsv = (taskType: TaskType, entries: SubmissionEntry[
   return rows.map((row) => row.map(escapeCsvCell).join(',')).join('\n');
 };
 
+/**
+ * Build a compact human-readable text representation of the submission
+ * suitable for copying to clipboard and sharing with teammates for review.
+ *
+ * Example output:
+ *   [KIS] 20 câu trả lời
+ *   #1  L27_V004  f3800  ~02:32
+ *   #2  L27_V004  f3801  ~02:32
+ */
+export const buildShareableText = (
+  taskType: TaskType,
+  entries: SubmissionEntry[],
+  fpsMap?: Record<string, FpsInfo> | null
+): string | null => {
+  const filtered = entries.filter((e) => e.task_type === taskType);
+  if (filtered.length === 0) return null;
+
+  const header = `[${taskType}] ${filtered.length} câu trả lời`;
+  const lines = filtered.map((entry, idx) => {
+    const vid = sanitizeVideoIdForSubmission(entry.video_id);
+    const num = `#${(idx + 1).toString().padStart(String(filtered.length).length, ' ')}`;
+
+    if (entry.task_type === 'TRAKE') {
+      return `${num}  ${vid}  frames:[${entry.frame_ids.join(',')}]`;
+    }
+
+    const fid = entry.frame_id;
+    const fps = fpsMap?.[vid]?.fps ?? fpsMap?.[entry.video_id]?.fps ?? 25;
+    const sec = fid / fps;
+    const mm = Math.floor(sec / 60).toString().padStart(2, '0');
+    const ss = Math.floor(sec % 60).toString().padStart(2, '0');
+    const time = `~${mm}:${ss}`;
+
+    if (entry.task_type === 'QA') {
+      return `${num}  ${vid}  f${fid}  ${time}  "${entry.answer}"`;
+    }
+    return `${num}  ${vid}  f${fid}  ${time}`;
+  });
+
+  return [header, ...lines].join('\n');
+};
+
 export const downloadCsv = (taskType: TaskType, entries: SubmissionEntry[]): void => {
   const csv = buildSubmissionCsv(taskType, entries);
   if (csv === null) return;

@@ -3,8 +3,10 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  Check,
   ChevronDown,
   ChevronUp,
+  ClipboardCopy,
   Clock,
   Download,
   Eye,
@@ -17,6 +19,7 @@ import {
 import { FpsMap, SubmissionBlock, SubmissionEntry, TaskType } from '../../api/types';
 import { Button } from '../../components/Button';
 import {
+  buildShareableText,
   buildSubmissionCsv,
   downloadCsv,
   getBlockFrameRange,
@@ -107,6 +110,7 @@ export const SubmissionTray: React.FC<SubmissionTrayProps> = memo(({
   const [manualK, setManualK] = useState(20);
   const [manualAnswer, setManualAnswer] = useState('');
   const [manualError, setManualError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const totalSlots = submissionList.length;
   const remainingSlots = Math.max(0, 100 - totalSlots);
@@ -678,16 +682,43 @@ export const SubmissionTray: React.FC<SubmissionTrayProps> = memo(({
           </div>
         </div>
 
-        <div className="mt-4">
+        <div className="mt-4 flex gap-2">
           <Button
             size="md"
             variant="primary"
             disabled={totalSlots === 0}
             onClick={() => downloadCsv(taskType, submissionList)}
-            className="w-full justify-center gap-1.5 py-2.5 text-xs font-bold shadow-sm"
+            className="flex-1 justify-center gap-1.5 py-2.5 text-xs font-bold shadow-sm"
           >
             <Download className="h-4 w-4" />
-            Tải file {taskType} Submission CSV ({totalSlots} câu trả lời)
+            Tải CSV ({totalSlots})
+          </Button>
+          <Button
+            size="md"
+            variant="secondary"
+            disabled={totalSlots === 0}
+            onClick={() => {
+              const text = buildShareableText(taskType, submissionList, fpsMap);
+              if (!text) return;
+              navigator.clipboard.writeText(text).then(() => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              });
+            }}
+            className="shrink-0 justify-center gap-1.5 py-2.5 text-xs font-bold shadow-sm"
+            title="Copy danh sách đáp án để gửi cho bạn bè kiểm tra"
+          >
+            {copied ? (
+              <>
+                <Check className="h-4 w-4 text-emerald-600" />
+                Đã copy!
+              </>
+            ) : (
+              <>
+                <ClipboardCopy className="h-4 w-4" />
+                Copy
+              </>
+            )}
           </Button>
         </div>
       </div>

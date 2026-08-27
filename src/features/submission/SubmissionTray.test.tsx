@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { SubmissionBlock, SubmissionEntry } from '../../api/types';
 import {
+  buildShareableText,
   buildSubmissionCsv,
   flattenSubmissionBlocks,
   getBlockFrameRange,
@@ -105,6 +106,31 @@ describe('submissionBlocks Utility', () => {
     expect(sanitizeVideoIdForSubmission('L26_a_V055')).toBe('L26_V055');
     expect(sanitizeVideoIdForSubmission('L26b_V105')).toBe('L26_V105');
     expect(sanitizeVideoIdForSubmission('L21_V001')).toBe('L21_V001');
+  });
+
+  it('builds shareable text with video, frame, and timestamp', () => {
+    const entries: SubmissionEntry[] = [
+      { submission_id: 'KIS:1', task_type: 'KIS', video_id: 'L27_V004', frame_id: 3800 },
+      { submission_id: 'KIS:2', task_type: 'KIS', video_id: 'L27_V004', frame_id: 3801 },
+    ];
+    const text = buildShareableText('KIS', entries, fpsMap);
+    expect(text).toContain('[KIS] 2 câu trả lời');
+    expect(text).toContain('#1  L27_V004  f3800  ~02:32');
+    expect(text).toContain('#2  L27_V004  f3801  ~02:32');
+  });
+
+  it('builds shareable text for QA with answer', () => {
+    const entries: SubmissionEntry[] = [
+      { submission_id: 'QA:1', task_type: 'QA', video_id: 'L21_V001', frame_id: 900, answer: '5 người' },
+    ];
+    const text = buildShareableText('QA', entries, fpsMap);
+    expect(text).toContain('[QA] 1 câu trả lời');
+    expect(text).toContain('f900');
+    expect(text).toContain('"5 người"');
+  });
+
+  it('returns null for empty entries', () => {
+    expect(buildShareableText('KIS', [], fpsMap)).toBeNull();
   });
 });
 
@@ -273,5 +299,31 @@ describe('SubmissionTray Component', () => {
     fireEvent.blur(timeInputs[0]);
 
     expect(onUpdateBlock).toHaveBeenCalledWith('b1', { start_frame: 1500 });
+  });
+
+  it('renders copy button and shows feedback on click', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    render(
+      <SubmissionTray
+        isOpen={true}
+        blocks={mockBlocks}
+        submissionList={mockEntries}
+        fpsMap={fpsMap}
+      />
+    );
+
+    const copyBtn = screen.getByTitle(/Copy danh sách đáp án/);
+    expect(copyBtn).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(copyBtn);
+    });
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copiedText = writeText.mock.calls[0][0] as string;
+    expect(copiedText).toContain('[KIS]');
+    expect(copiedText).toContain('L27_V004');
   });
 });

@@ -162,11 +162,22 @@ export interface QAResult {
   metadata?: CandidateMetadata;
 }
 
+export interface TRAKESequence {
+  video_id: string;
+  frame_ids: number[];
+  score: number;
+  source: "dp" | "dp_alt" | "hedge" | "vote" | "lineup" | "refine";
+  event_coverage: number;
+  validation_score?: number | null;
+}
+
 export interface TRAKEResult {
   task_type: "TRAKE";
   query_id: string;
   video_id: string;
   frame_ids: number[];
+  events?: string[];
+  sequences?: TRAKESequence[];
 }
 
 export type WorkflowResult = KISResult | QAResult | TRAKEResult;

@@ -41,10 +41,22 @@ export function QueryHistoryDrawer({ isOpen, records, isLoading, onClose, onSele
               onClick={() => onSelect(record)}
             >
               <div className="mb-1 flex items-center justify-between gap-3 text-xs text-slate-500">
-                <span>{record.task_type ?? 'KIS'} · {(record.language ?? 'vi').toUpperCase()}</span>
+                <div className="flex items-center gap-1.5">
+                  {record.input_type === 'image' ? (
+                    <span className="inline-flex items-center gap-1 rounded bg-purple-50 px-1.5 py-0.5 font-semibold text-purple-700">
+                      Ảnh
+                    </span>
+                  ) : (
+                    <span>{record.task_type ?? 'KIS'}</span>
+                  )}
+                  <span>·</span>
+                  <span>{(record.language ?? 'vi').toUpperCase()}</span>
+                </div>
                 <span>{DATE_FORMAT.format(new Date(record.created_at))}</span>
               </div>
-              <p className="line-clamp-2 text-sm font-medium text-slate-800">{record.raw_query}</p>
+              <p className="line-clamp-2 text-sm font-medium text-slate-800">
+                {record.input_type === 'image' ? '🖼️ Tìm kiếm bằng hình ảnh' : record.raw_query}
+              </p>
               <p className={`mt-1 text-xs ${record.has_workflow_result === false ? 'text-amber-700' : 'text-slate-500'}`}>
                 {record.has_workflow_result === false
                   ? 'Không có kết quả đã lưu'

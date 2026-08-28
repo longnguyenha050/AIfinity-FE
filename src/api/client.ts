@@ -1,5 +1,7 @@
 import {
   FpsMap,
+  ImageSearchOptions,
+  ImageSearchResult,
   KeyframeDetail,
   KeyframeNeighborsResponse,
   ParsedQuery,
@@ -38,15 +40,17 @@ export const getKeyframeImageUrl = (
 
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const url = `${BASE_URL}${endpoint}`;
-  const headers = {
-    "Content-Type": "application/json",
-    ...(options.headers || {}),
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+  const headers: Record<string, string> = {
+    ...(isFormData ? {} : { "Content-Type": "application/json" }),
+    ...((options.headers as Record<string, string>) || {}),
   };
 
   const response = await fetch(url, { ...options, headers });
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({ detail: "Unknown error" }));
-    throw new Error(errorData.detail || `Request failed with status ${response.status}`);
+    const detail = typeof errorData.detail === "string" ? errorData.detail : JSON.stringify(errorData.detail || errorData);
+    throw new Error(detail || `Request failed with status ${response.status}`);
   }
   return response.json();
 }
@@ -64,6 +68,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify(data),
     }),
+
+  // Image-only Search API
+  searchImage: (file: File, options: ImageSearchOptions = {}): Promise<ImageSearchResult> => {
+    const form = new FormData();
+    form.append("image", file);
+    if (options.language) form.append("language", options.language);
+    if (options.visual_top_k != null) form.append("visual_top_k", String(options.visual_top_k));
+    if (options.result_top_k != null) form.append("result_top_k", String(options.result_top_k));
+
+    return request<ImageSearchResult>("/search/image", {
+      method: "POST",
+      body: form,
+    });
+  },
 
   // Query Management APIs
   createQuery: (data: QueryRequest): Promise<QueryStateRecord> =>

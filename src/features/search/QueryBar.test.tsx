@@ -92,4 +92,44 @@ describe('QueryBar Component', () => {
     fireEvent.click(screen.getByRole('button', { name: 'EN' }));
     expect(setLanguage).toHaveBeenCalledWith('en');
   });
+
+  it('allows switching to Image Search mode', () => {
+    const setSearchMode = vi.fn();
+    render(
+      <QueryBar
+        query="Some text"
+        setQuery={vi.fn()}
+        taskType="KIS"
+        setTaskType={vi.fn()}
+        searchMode="text"
+        setSearchMode={setSearchMode}
+        onSearch={vi.fn()}
+        isLoading={false}
+        currentState="IDLE"
+        onReset={vi.fn()}
+      />
+    );
+
+    const imgBtn = screen.getByRole('button', { name: /Tìm bằng hình ảnh/i });
+    fireEvent.click(imgBtn);
+    expect(setSearchMode).toHaveBeenCalledWith('image');
+  });
+
+  it('renders ImageSearchInput when searchMode is image', () => {
+    render(
+      <QueryBar
+        query="Some text"
+        setQuery={vi.fn()}
+        taskType="KIS"
+        setTaskType={vi.fn()}
+        searchMode="image"
+        onSearch={vi.fn()}
+        isLoading={false}
+        currentState="IDLE"
+        onReset={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/Kéo và thả ảnh vào đây/i)).toBeInTheDocument();
+  });
 });

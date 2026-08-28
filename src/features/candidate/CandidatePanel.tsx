@@ -14,6 +14,7 @@ import { getKeyframeImageUrl, withFreshKeyframeImageUrl } from '../../api/client
 import { Candidate, CaptionExtract, KeyframeDetail, ObjectExtract, OCRExtract, SubmissionBlock, TaskType } from '../../api/types';
 import { Button } from '../../components/Button';
 import { getYouTubeVideoId } from '../../utils/youtube';
+import { getR2VideoUrl } from '../../utils/videoSource';
 import { ScoreBreakdown } from '../results/ScoreBreakdown';
 import { lockBodyScroll } from '../../utils/scrollLock';
 import { SurroundingFrames } from './SurroundingFrames';
@@ -78,7 +79,7 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
 }) => {
   const [blockK, setBlockK] = useState<number>(20);
   const [justAddedBlock, setJustAddedBlock] = useState(false);
-  const [previewMode, setPreviewMode] = useState<'frame' | 'youtube'>('frame');
+  const [previewMode, setPreviewMode] = useState<'frame' | 'youtube' | 'r2'>('frame');
   const [copiedOcr, setCopiedOcr] = useState(false);
   const finalScore = candidate.final_score ?? candidate.fused_score ?? candidate.score;
   const scoreAvailable = candidate.metadata?.score_available !== false;
@@ -88,6 +89,7 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
       ? candidate.metadata.watch_url
       : undefined;
   const youtubeId = getYouTubeVideoId(watchUrl);
+  const r2VideoUrl = getR2VideoUrl(candidate.video_id);
 
   const hasPrev = onPrevCandidate != null && candidateIndex != null && candidateIndex > 0;
   const hasNext =
@@ -95,6 +97,12 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
     candidateIndex != null &&
     totalCandidates != null &&
     candidateIndex < totalCandidates - 1;
+
+  // Reset to frame preview when navigating to a different candidate so a stale
+  // r2/youtube mode does not leave a blank player.
+  useEffect(() => {
+    setPreviewMode('frame');
+  }, [candidate.video_id, candidate.frame_id]);
 
   // Keyboard navigation & body scroll lock for modal lightbox
   useEffect(() => {
@@ -383,7 +391,21 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
             <div className="space-y-3">
               <div className="relative flex aspect-video flex-col items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-950 shadow-sm">
-                {previewMode === 'youtube' && youtubeId ? (
+                {previewMode === 'r2' && r2VideoUrl ? (
+                  <video
+                    key={r2VideoUrl}
+                    src={r2VideoUrl}
+                    className="h-full w-full"
+                    controls
+                    autoPlay
+                    preload="metadata"
+                    onLoadedMetadata={(e) => {
+                      const t = candidate.timestamp || 0;
+                      if (Number.isFinite(t) && t > 0) e.currentTarget.currentTime = t;
+                    }}
+                    title={`Video ${candidate.video_id}`}
+                  />
+                ) : previewMode === 'youtube' && youtubeId ? (
                   <iframe
                     title={`Khung ${candidate.frame_id} của video ${candidate.video_id}`}
                     src={`https://www.youtube.com/embed/${youtubeId}?start=${Math.floor(candidate.timestamp || 0)}&autoplay=1`}
@@ -427,7 +449,7 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
                   </div>
                 )}
 
-                {youtubeId && (
+                {(youtubeId || r2VideoUrl) && (
                   <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded bg-black/70 p-1 backdrop-blur-sm">
                     <button
                       type="button"
@@ -441,18 +463,33 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
                       <ImageIcon className="h-3 w-3" />
                       Ảnh khung hình
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewMode('youtube')}
-                      className={`flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                        previewMode === 'youtube'
-                          ? 'bg-red-600 text-white'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      <Tv className="h-3 w-3" />
-                      YouTube ({formatTime(candidate.timestamp)})
-                    </button>
+                    {r2VideoUrl ? (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewMode('r2')}
+                        className={`flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                          previewMode === 'r2'
+                            ? 'bg-red-600 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Tv className="h-3 w-3" />
+                        Video ({formatTime(candidate.timestamp)})
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewMode('youtube')}
+                        className={`flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                          previewMode === 'youtube'
+                            ? 'bg-red-600 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Tv className="h-3 w-3" />
+                        YouTube ({formatTime(candidate.timestamp)})
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

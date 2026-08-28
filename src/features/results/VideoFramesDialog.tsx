@@ -20,6 +20,9 @@ interface VideoFramesDialogProps {
   onAddSubmissionBlock?: (block: Omit<SubmissionBlock, 'id'>) => void;
   taskType?: TaskType;
   qaAnswer?: string;
+  hideScores?: boolean;
+  highlightMetadataMatches?: boolean;
+  hideMissingMetadataImages?: boolean;
 }
 
 export const VideoFramesDialog: React.FC<VideoFramesDialogProps> = memo(({
@@ -36,6 +39,9 @@ export const VideoFramesDialog: React.FC<VideoFramesDialogProps> = memo(({
   onAddSubmissionBlock,
   taskType = 'KIS',
   qaAnswer,
+  hideScores = false,
+  highlightMetadataMatches = false,
+  hideMissingMetadataImages = false,
 }) => {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -123,6 +129,9 @@ export const VideoFramesDialog: React.FC<VideoFramesDialogProps> = memo(({
                   onRejectCandidate={onRejectCandidate}
                   status={status}
                   isDebugMode={isDebugMode}
+                  hideScores={hideScores}
+                  highlightMetadataMatches={highlightMetadataMatches}
+                  hideMissingMetadataImages={hideMissingMetadataImages}
                 />
               );
             })}

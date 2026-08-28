@@ -484,6 +484,23 @@ export interface HealthResponse {
   datasets?: Record<string, Record<string, { status: string; detail?: string }>>;
 }
 
+export interface InspectionFrame {
+  folder_id: string;
+  video_id: string;
+  frame_id: number;
+  match_count: number;
+  priority_score: number;
+  sources: string[];
+  rank: number;
+  selection_order?: number | null;
+}
+
+export interface InspectionMergeResponse {
+  results: InspectionFrame[];
+  source_count: number;
+  total_unique_frames: number;
+}
+
 // --- Fps map ---
 export interface FpsInfo {
   fps: number;

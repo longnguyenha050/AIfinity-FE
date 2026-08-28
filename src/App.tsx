@@ -725,6 +725,7 @@ export default function App() {
 
       {/* Main Container Layout */}
       <main id="main-content" className="flex-1 max-w-[1800px] w-full mx-auto p-6 space-y-6">
+        {activePage === 'query' && <>
         {/* Search & Query Bar Section */}
         <QueryBar
           query={query}

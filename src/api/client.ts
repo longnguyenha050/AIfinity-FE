@@ -118,6 +118,12 @@ export const api = {
   getKeyframeDetail: (videoId: string, frameId: number, keyframeIndex?: number | null): Promise<KeyframeDetail> =>
     request<KeyframeDetail>(`/keyframes/${videoId}/${frameId}${keyframeIndex != null ? `?keyframe_index=${keyframeIndex}` : ''}`),
 
+  getInspectionFrameDetail: (videoId: string, frameId: number, keyframeIndex?: number | null): Promise<KeyframeDetail> => {
+    const params = new URLSearchParams({ allow_video_fallback: 'true' });
+    if (keyframeIndex != null) params.set('keyframe_index', String(keyframeIndex));
+    return request<KeyframeDetail>(`/keyframes/${videoId}/${frameId}?${params}`);
+  },
+
   getKeyframeNeighbors: (
     videoId: string,
     frameId: number,

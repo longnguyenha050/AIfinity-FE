@@ -73,9 +73,9 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
 }) => {
   const [imageState, setImageState] = useState<'loading' | 'loaded' | 'error'>('loading');
   const imageRef = useRef<HTMLImageElement>(null);
-  const hasLlmScore = candidate.llm_score != null;
+  const hasRerankScore = candidate.final_score != null;
   const hasRrfScore = candidate.fused_score != null;
-  const rerankScore = hasLlmScore ? candidate.final_score : undefined;
+  const rerankScore = hasRerankScore ? candidate.final_score : undefined;
   const primaryScore = rerankScore ?? candidate.rrf_normalized_score ?? candidate.score;
   const primaryScoreLabel = rerankScore != null ? 'Final score' : hasRrfScore ? 'Fusion score' : 'Score';
   const exactImageUrl = withFreshKeyframeImageUrl(
@@ -226,6 +226,20 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
           </span>
         </div>
 
+        {candidate.metadata?.matched_events && candidate.metadata.matched_events.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {candidate.metadata.matched_events.map((eventId) => (
+              <span
+                key={eventId}
+                title={candidate.metadata?.event_labels?.[eventId] || eventId}
+                className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[9px] font-semibold text-blue-700"
+              >
+                {eventId}
+              </span>
+            ))}
+          </div>
+        )}
+
         <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px]">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-slate-500">
             {hasRrfScore && (
@@ -233,9 +247,22 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
                 RRF <span className="font-mono font-medium text-slate-700">{candidate.fused_score?.toFixed(4)}</span>
               </span>
             )}
-            {rerankScore != null && (
+            {candidate.vlm_score != null && (
+              <span title="VLM visual verification score" className="text-emerald-700">
+                VLM <span className="font-mono font-semibold text-emerald-800">{(candidate.vlm_score * 100).toFixed(0)}%</span>
+              </span>
+            )}
+            {candidate.text_llm_score != null && (
+              <span title="Text LLM relevance score" className="text-indigo-700">
+                Text <span className="font-mono font-medium text-indigo-800">{(candidate.text_llm_score * 100).toFixed(0)}%</span>
+              </span>
+            )}
+            {candidate.rerank_mode == null &&
+              candidate.vlm_score == null &&
+              candidate.text_llm_score == null &&
+              candidate.llm_score != null && (
               <span title="Final score after LLM text reranking">
-                LLM <span className="font-mono font-medium text-slate-700">{(candidate.llm_score! * 100).toFixed(0)}%</span>
+                LLM <span className="font-mono font-medium text-slate-700">{(candidate.llm_score * 100).toFixed(0)}%</span>
               </span>
             )}
             {!hasRrfScore && rerankScore == null && <span>Backend rank</span>}

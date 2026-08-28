@@ -71,4 +71,25 @@ describe('QueryBar Component', () => {
     fireEvent.click(screen.getByRole('button', { name: 'REVIEW' }));
     expect(setMode).toHaveBeenCalledWith('review');
   });
+
+  it('allows switching to the English dataset', () => {
+    const setLanguage = vi.fn();
+    render(
+      <QueryBar
+        query="A cyclist beside a bus"
+        setQuery={vi.fn()}
+        taskType="KIS"
+        setTaskType={vi.fn()}
+        language="vi"
+        setLanguage={setLanguage}
+        onSearch={vi.fn()}
+        isLoading={false}
+        currentState="IDLE"
+        onReset={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'EN' }));
+    expect(setLanguage).toHaveBeenCalledWith('en');
+  });
 });

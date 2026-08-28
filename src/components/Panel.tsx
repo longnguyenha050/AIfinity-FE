@@ -19,12 +19,12 @@ export const Panel: React.FC<PanelProps> = ({
   return (
     <div className={clsx('bg-white border border-slate-200 rounded-lg shadow-subtle', className)}>
       {title && (
-        <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">{title}</h3>
-          {action && <div>{action}</div>}
+        <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-3">
+          <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-900">{title}</h3>
+          {action && <div className="ml-auto">{action}</div>}
         </div>
       )}
-      <div className={clsx('p-4', bodyClassName)}>{children}</div>
+      {children !== null ? <div className={clsx('p-4', bodyClassName)}>{children}</div> : null}
     </div>
   );
 };

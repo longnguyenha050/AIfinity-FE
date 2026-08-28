@@ -1,137 +1,727 @@
-import { Download, Trash2, X } from 'lucide-react';
-import { SubmissionEntry, TaskType } from '../../api/types';
+import React, { memo, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCopy,
+  Clock,
+  Download,
+  Eye,
+  EyeOff,
+  Film,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { FpsMap, SubmissionBlock, SubmissionEntry, TaskType } from '../../api/types';
 import { Button } from '../../components/Button';
-
+import {
+  buildShareableText,
+  buildSubmissionCsv,
+  downloadCsv,
+  getBlockFrameRange,
+  parseTimestampSafe,
+  sanitizeVideoIdForSubmission,
+} from './submissionBlocks';
+export { buildSubmissionCsv, sanitizeVideoIdForSubmission };
 export interface SubmissionTrayProps {
   isOpen?: boolean;
   onClose?: () => void;
+  blocks?: SubmissionBlock[];
   submissionList: SubmissionEntry[];
-  onRemove?: (submissionId: string) => void;
+  fpsMap?: FpsMap | null;
+  onUpdateBlock?: (id: string, patch: Partial<SubmissionBlock>) => void;
+  onRemoveBlock?: (id: string) => void;
+  onMoveBlock?: (index: number, delta: -1 | 1) => void;
   onClearAll?: () => void;
+  onAddBlock?: (block: Omit<SubmissionBlock, 'id'>) => void;
+  taskType?: TaskType;
 }
 
-const escapeCsvCell = (value: string | number) => {
-  const text = String(value);
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+const formatSeconds = (seconds?: number | null): string => {
+  if (seconds == null || Number.isNaN(seconds)) return '--:--';
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 };
 
-export const buildSubmissionCsv = (taskType: TaskType, entries: SubmissionEntry[]) => {
-  let rows: Array<Array<string | number>>;
-  if (taskType === 'KIS') {
-    const taskEntries = entries.filter(
-      (entry): entry is Extract<SubmissionEntry, { task_type: 'KIS' }> => entry.task_type === 'KIS'
-    );
-    rows = taskEntries.map((entry) => [entry.video_id, entry.frame_id]);
-  } else if (taskType === 'QA') {
-    const taskEntries = entries.filter(
-      (entry): entry is Extract<SubmissionEntry, { task_type: 'QA' }> => entry.task_type === 'QA'
-    );
-    rows = taskEntries.map((entry) => [entry.video_id, entry.frame_id, entry.answer]);
-  } else {
-    const taskEntries = entries.filter(
-      (entry): entry is Extract<SubmissionEntry, { task_type: 'TRAKE' }> => entry.task_type === 'TRAKE'
-    );
-    rows = taskEntries.map((entry) => [entry.video_id, ...entry.frame_ids]);
-  }
-  if (rows.length === 0) return null;
+const BlockTimeInput: React.FC<{
+  blockId: string;
+  startFrame: number;
+  fps: number;
+  onUpdate?: (frame: number) => void;
+}> = ({ blockId, startFrame, fps, onUpdate }) => {
+  const [localVal, setLocalVal] = useState(() => formatSeconds(startFrame / fps));
 
-  // The preliminary-round specification defines every line as one answer;
-  // there is no header row in <video_id>,<frame_id...>[,<answer>] format.
-  return rows.map((row) => row.map(escapeCsvCell).join(',')).join('\n');
-};
+  React.useEffect(() => {
+    setLocalVal(formatSeconds(startFrame / fps));
+  }, [startFrame, fps]);
 
-const downloadCsv = (taskType: TaskType, entries: SubmissionEntry[]) => {
-  const csv = buildSubmissionCsv(taskType, entries);
-  if (csv === null) return;
-
-  const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `aic2026_${taskType.toLowerCase()}_submission.csv`;
-  anchor.click();
-  URL.revokeObjectURL(url);
-};
-
-const describeEntry = (entry: SubmissionEntry) => {
-  if (entry.task_type === 'TRAKE') return entry.frame_ids.join(', ');
-  if (entry.task_type === 'QA') return `Frame ${entry.frame_id} · ${entry.answer}`;
-  return `Frame ${entry.frame_id}`;
-};
-
-export const SubmissionTray = ({
-  isOpen = true,
-  onClose,
-  submissionList,
-  onRemove,
-  onClearAll,
-}: SubmissionTrayProps) => {
-  if (!isOpen) return null;
-  const availableTasks = (['KIS', 'QA', 'TRAKE'] as const).filter((task) =>
-    submissionList.some((entry) => entry.task_type === task)
-  );
+  const commit = (val: string) => {
+    const parsed = parseTimestampSafe(val);
+    if (parsed != null && parsed >= 0) {
+      onUpdate?.(Math.max(0, Math.round(parsed * fps)));
+    } else {
+      setLocalVal(formatSeconds(startFrame / fps));
+    }
+  };
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col overscroll-contain border-l border-slate-200 bg-white shadow-2xl" aria-label="Submission tray" role="dialog" aria-modal="true">
-      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 p-4">
-        <div className="flex items-center gap-2">
-          <h3 className="text-sm font-semibold text-slate-900">Submission Tray</h3>
-          <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700">
-            {submissionList.length}/100
+    <input
+      id={`time-input-${blockId}`}
+      type="text"
+      value={localVal}
+      onChange={(e) => setLocalVal(e.target.value)}
+      onBlur={(e) => commit(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          commit(localVal);
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+      placeholder="02:32"
+      className="w-full rounded border border-slate-300 bg-white px-1.5 py-0.5 text-center font-mono text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
+    />
+  );
+};
+
+export const SubmissionTray: React.FC<SubmissionTrayProps> = memo(({
+  isOpen = true,
+  onClose,
+  blocks = [],
+  submissionList,
+  fpsMap,
+  onUpdateBlock,
+  onRemoveBlock,
+  onMoveBlock,
+  onClearAll,
+  onAddBlock,
+  taskType = 'KIS',
+}) => {
+  const [showDetailedList, setShowDetailedList] = useState(false);
+  const [showManualAdd, setShowManualAdd] = useState(false);
+
+  // Manual fallback form state
+  const [manualVideoId, setManualVideoId] = useState('');
+  const [manualStartFrame, setManualStartFrame] = useState('100');
+  const [manualK, setManualK] = useState(20);
+  const [manualAnswer, setManualAnswer] = useState('');
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const totalSlots = submissionList.length;
+  const remainingSlots = Math.max(0, 100 - totalSlots);
+
+  // Compute slot ranges per block for visual labeling
+  const blockSlotRanges = useMemo(() => {
+    let currentSlot = 1;
+    return blocks.map((block) => {
+      const { count } = getBlockFrameRange(block, fpsMap);
+      const effectiveCount = Math.min(count, Math.max(0, 101 - currentSlot));
+      const startSlot = currentSlot;
+      const endSlot = currentSlot + effectiveCount - 1;
+      currentSlot += effectiveCount;
+      return { startSlot, endSlot, effectiveCount };
+    });
+  }, [blocks, fpsMap]);
+
+  const handleManualAdd = () => {
+    const cleanVid = sanitizeVideoIdForSubmission(manualVideoId);
+    if (!cleanVid) {
+      setManualError('Vui lòng nhập Video ID hợp lệ (ví dụ: L21_V001).');
+      return;
+    }
+    const info = fpsMap?.[cleanVid] || fpsMap?.[manualVideoId];
+    const fps = info?.fps ?? 25;
+
+    let frameNum: number;
+    const rawInput = manualStartFrame.trim();
+    const parsedSec = parseTimestampSafe(rawInput);
+
+    if (rawInput.includes(':') || /^\d+(\.\d+)?s$/i.test(rawInput)) {
+      if (parsedSec == null) {
+        setManualError('Timestamp không hợp lệ (dùng 02:32 hoặc 152s).');
+        return;
+      }
+      frameNum = Math.round(parsedSec * fps);
+    } else {
+      frameNum = Number.parseInt(rawInput, 10);
+    }
+
+    if (Number.isNaN(frameNum) || frameNum < 0) {
+      setManualError('Frame đầu hoặc timestamp không hợp lệ.');
+      return;
+    }
+    if (manualK < 1) {
+      setManualError('Số lượng frame (k) phải >= 1.');
+      return;
+    }
+
+    onAddBlock?.({
+      task_type: taskType,
+      video_id: cleanVid,
+      start_frame: frameNum,
+      k: manualK,
+      before: 0,
+      answer: manualAnswer.trim(),
+    });
+
+    setManualVideoId('');
+    setManualError(null);
+    setShowManualAdd(false);
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <aside
+      className="fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col overscroll-contain border-l border-slate-200 bg-slate-50 shadow-2xl"
+      aria-label="Submission tray"
+      role="dialog"
+      aria-modal="true"
+    >
+      {/* 1. Header */}
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 py-3.5 sm:px-5">
+        <div className="flex items-center gap-2.5">
+          <h2 className="text-sm font-bold text-slate-900">Submission Tray</h2>
+          <span
+            className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-bold ${
+              totalSlots === 0
+                ? 'border-slate-200 bg-slate-100 text-slate-500'
+                : totalSlots >= 100
+                  ? 'border-amber-300 bg-amber-50 text-amber-800'
+                  : 'border-blue-200 bg-blue-50 text-blue-700'
+            }`}
+          >
+            {totalSlots}/100 slots
           </span>
         </div>
-        <div className="flex items-center gap-2">
-          {submissionList.length > 0 ? (
+
+        <div className="flex items-center gap-1">
+          {blocks.length > 0 && onClearAll && (
             <button
+              type="button"
               onClick={() => {
-                if (window.confirm('Xóa toàn bộ câu trả lời của truy vấn hiện tại?')) onClearAll?.();
+                if (window.confirm('Xóa toàn bộ khối nộp bài của truy vấn hiện tại?')) {
+                  onClearAll();
+                }
               }}
-              className="p-1 text-slate-400 transition-colors hover:text-red-600"
-              title="Xóa tất cả"
-              aria-label="Xóa tất cả câu trả lời"
+              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+              title="Xóa tất cả các khối"
+              aria-label="Xóa tất cả các khối nộp bài"
             >
               <Trash2 className="h-4 w-4" />
             </button>
-          ) : null}
-          {onClose ? (
-            <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600" aria-label="Đóng submission tray">
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+              aria-label="Đóng submission tray"
+            >
               <X className="h-5 w-5" />
             </button>
-          ) : null}
+          )}
         </div>
       </div>
 
-      <div className="flex-1 space-y-3 overflow-y-auto p-4">
-        {submissionList.length === 0 ? (
-          <p className="py-12 text-center text-xs text-slate-400">Chưa có câu trả lời nào. Tối đa 100 câu trả lời cho mỗi truy vấn.</p>
+      {/* 2. Main Scroll Area */}
+      <div className="flex-1 space-y-3.5 overflow-y-auto p-4 sm:p-5">
+        {blocks.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center shadow-sm">
+            <Film className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
+            <h3 className="mt-3 text-xs font-semibold text-slate-800">Chưa có khối nộp bài nào</h3>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Hãy bấm <strong>&ldquo;+ Nộp dải frame&rdquo;</strong> trực tiếp tại thẻ frame hoặc cửa sổ chi tiết video để thêm dải frame tức thì.
+            </p>
+          </div>
         ) : (
-          submissionList.map((entry, index) => (
-            <div key={entry.submission_id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3 shadow-sm">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-100 font-mono text-[10px] font-bold text-slate-600">
-                  {index + 1}
-                </span>
-                <div className="min-w-0 text-xs">
-                  <div className="font-semibold text-slate-900">{entry.task_type} · {entry.video_id}</div>
-                  <div className="truncate font-mono text-[11px] text-slate-500">{describeEntry(entry)}</div>
+          blocks.map((block, index) => {
+            const cleanVid = sanitizeVideoIdForSubmission(block.video_id);
+            const info = fpsMap?.[cleanVid] || fpsMap?.[block.video_id];
+            const fps = info?.fps ?? block.fps ?? 25;
+            const { start, end, count } = getBlockFrameRange(block, fpsMap);
+            const slotRange = blockSlotRanges[index];
+            const startTimeSec = start / fps;
+            const isFirst = index === 0;
+            const isLast = index === blocks.length - 1;
+
+            return (
+              <div
+                key={block.id}
+                className="relative overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm transition-all hover:border-slate-300"
+              >
+                {/* Block Header */}
+                <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white shadow-sm">
+                        #{index + 1}
+                      </span>
+                      <span className="font-mono text-xs font-bold text-slate-900">
+                        {cleanVid}
+                      </span>
+                      {slotRange && (
+                        <span className="font-mono text-[10px] text-slate-500">
+                          (Slots #{slotRange.startSlot} – #{slotRange.endSlot})
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 font-mono text-[11px] text-slate-600">
+                      <Clock className="h-3 w-3 text-slate-400" />
+                      <span>~{formatSeconds(startTimeSec)}</span>
+                      <span>•</span>
+                      <span>fps={fps}</span>
+                    </div>
+                  </div>
+
+                  {/* Move & Delete Actions */}
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {onMoveBlock && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onMoveBlock(index, -1)}
+                          disabled={isFirst}
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
+                          title="Đẩy khối này lên vị trí ưu tiên cao hơn (R@1/R@5)"
+                          aria-label={`Di chuyển khối ${index + 1} lên`}
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onMoveBlock(index, 1)}
+                          disabled={isLast}
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
+                          title="Đẩy khối này xuống vị trí ưu tiên thấp hơn"
+                          aria-label={`Di chuyển khối ${index + 1} xuống`}
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                    {onRemoveBlock && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveBlock(block.id)}
+                        className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        title="Xóa cả khối này"
+                        aria-label={`Xóa khối ${cleanVid}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Range summary */}
+                <div className="mt-2.5 flex items-center justify-between font-mono text-[11px]">
+                  <span className="font-semibold text-slate-800">
+                    Frame {start} → {end}
+                  </span>
+                  <span className="rounded bg-slate-100 px-2 py-0.5 font-bold text-slate-700">
+                    {count} frames
+                  </span>
+                </div>
+
+                {/* Stepper & Timestamp Controls */}
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-lg border border-slate-100 bg-slate-50/70 p-2.5">
+                  {/* 1. Anchor Frame f0 */}
+                  <div>
+                    <label
+                      htmlFor={`anchor-input-${block.id}`}
+                      className="block text-[10px] font-semibold text-slate-600"
+                    >
+                      Frame đầu (f0):
+                    </label>
+                    <div className="mt-1 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateBlock?.(block.id, {
+                            start_frame: Math.max(0, block.start_frame - 1),
+                          })
+                        }
+                        className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                        title="Dịch lùi 1 frame"
+                      >
+                        -1
+                      </button>
+                      <input
+                        id={`anchor-input-${block.id}`}
+                        type="number"
+                        min={0}
+                        value={block.start_frame}
+                        onChange={(e) => {
+                          const val = Number.parseInt(e.target.value, 10);
+                          if (!Number.isNaN(val) && val >= 0) {
+                            onUpdateBlock?.(block.id, { start_frame: val });
+                          }
+                        }}
+                        className="w-full rounded border border-slate-300 bg-white px-1 py-0.5 text-center font-mono text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateBlock?.(block.id, {
+                            start_frame: block.start_frame + 1,
+                          })
+                        }
+                        className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                        title="Dịch tiến 1 frame"
+                      >
+                        +1
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 2. Direct Timestamp Input (mm:ss hoặc giây) */}
+                  <div>
+                    <label
+                      htmlFor={`time-input-${block.id}`}
+                      className="block text-[10px] font-semibold text-slate-600"
+                      title="Nhập timestamp (02:32 hoặc 152s) để tự đổi ra frame"
+                    >
+                      Thời gian (mm:ss):
+                    </label>
+                    <div className="mt-1 flex items-center">
+                      <BlockTimeInput
+                        blockId={block.id}
+                        startFrame={block.start_frame}
+                        fps={fps}
+                        onUpdate={(newFrame) =>
+                          onUpdateBlock?.(block.id, { start_frame: newFrame })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  {/* 3. Frame count (k) adjuster */}
+                  <div>
+                    <label
+                      htmlFor={`k-input-${block.id}`}
+                      className="block text-[10px] font-semibold text-slate-600"
+                    >
+                      Số lượng (k):
+                    </label>
+                    <div className="mt-1 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateBlock?.(block.id, {
+                            k: Math.max(1, block.k - 10),
+                          })
+                        }
+                        className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                        title="Giảm 10 frames"
+                      >
+                        -10
+                      </button>
+                      <input
+                        id={`k-input-${block.id}`}
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={block.k}
+                        onChange={(e) => {
+                          const val = Number.parseInt(e.target.value, 10);
+                          if (!Number.isNaN(val) && val >= 1) {
+                            onUpdateBlock?.(block.id, { k: Math.min(100, val) });
+                          }
+                        }}
+                        className="w-full rounded border border-slate-300 bg-white px-1 py-0.5 text-center font-mono text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateBlock?.(block.id, {
+                            k: Math.min(100, block.k + 10),
+                          })
+                        }
+                        className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                        title="Tăng 10 frames"
+                      >
+                        +10
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* QA Answer Input if QA task */}
+                {block.task_type === 'QA' && (
+                  <div className="mt-2.5">
+                    <label
+                      htmlFor={`qa-answer-${block.id}`}
+                      className="block text-[10px] font-semibold text-slate-600"
+                    >
+                      Câu trả lời (QA):
+                    </label>
+                    <input
+                      id={`qa-answer-${block.id}`}
+                      type="text"
+                      value={block.answer || ''}
+                      onChange={(e) =>
+                        onUpdateBlock?.(block.id, { answer: e.target.value })
+                      }
+                      placeholder="Nhập câu trả lời ngắn (ví dụ: 5 người, màu đỏ...)"
+                      className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+
+        {/* 3. Manual Fallback Drawer */}
+        <div className="rounded-xl border border-slate-200 bg-white p-3">
+          <button
+            type="button"
+            onClick={() => setShowManualAdd((v) => !v)}
+            className="flex w-full items-center justify-between text-xs font-semibold text-slate-700 hover:text-blue-700"
+            aria-expanded={showManualAdd}
+          >
+            <span className="flex items-center gap-1.5">
+              <Plus className="h-3.5 w-3.5 text-blue-600" />
+              Thêm khối video thủ công
+            </span>
+            {showManualAdd ? (
+              <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+            )}
+          </button>
+
+          {showManualAdd && (
+            <div className="mt-3 space-y-2.5 border-t border-slate-100 pt-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label
+                    htmlFor="manual-video-id"
+                    className="block text-[10px] font-medium text-slate-500"
+                  >
+                    Video ID:
+                  </label>
+                  <input
+                    id="manual-video-id"
+                    type="text"
+                    value={manualVideoId}
+                    onChange={(e) => setManualVideoId(e.target.value)}
+                    placeholder="VD: L21_V001"
+                    className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 font-mono text-xs focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="manual-start-frame"
+                    className="block text-[10px] font-medium text-slate-500"
+                  >
+                    Frame đầu hoặc Timestamp:
+                  </label>
+                  <input
+                    id="manual-start-frame"
+                    type="text"
+                    value={manualStartFrame}
+                    onChange={(e) => setManualStartFrame(e.target.value)}
+                    placeholder="3822 hoặc 02:32"
+                    className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 font-mono text-xs focus:border-blue-500 focus:outline-none"
+                  />
                 </div>
               </div>
-              <button onClick={() => onRemove?.(entry.submission_id)} className="rounded p-1 text-slate-400 hover:text-red-600" aria-label={`Xóa câu trả lời ${index + 1}`}>
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex items-center gap-3">
+                <div className="w-28">
+                  <label
+                    htmlFor="manual-k-count"
+                    className="block text-[10px] font-medium text-slate-500"
+                  >
+                    Số frame (k):
+                  </label>
+                  <input
+                    id="manual-k-count"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={manualK}
+                    onChange={(e) => setManualK(Number.parseInt(e.target.value, 10) || 10)}
+                    className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 font-mono text-xs focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                {taskType === 'QA' && (
+                  <div className="flex-1">
+                    <label
+                      htmlFor="manual-qa-answer"
+                      className="block text-[10px] font-medium text-slate-500"
+                    >
+                      Answer:
+                    </label>
+                    <input
+                      id="manual-qa-answer"
+                      type="text"
+                      value={manualAnswer}
+                      onChange={(e) => setManualAnswer(e.target.value)}
+                      placeholder="VD: 5"
+                      className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 text-xs focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {manualError && (
+                <div className="flex items-start gap-1.5 rounded bg-red-50 p-1.5 text-[11px] text-red-700">
+                  <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
+                  <span>{manualError}</span>
+                </div>
+              )}
+
+              <Button
+                size="xs"
+                variant="primary"
+                onClick={handleManualAdd}
+                className="w-full justify-center"
+              >
+                <Plus className="mr-1 h-3 w-3" />
+                Thêm khối này vào danh sách
+              </Button>
             </div>
-          ))
+          )}
+        </div>
+
+        {/* 4. Detailed Frame Preview Toggle */}
+        {submissionList.length > 0 && (
+          <div className="rounded-xl border border-slate-200 bg-white p-3">
+            <button
+              type="button"
+              onClick={() => setShowDetailedList((v) => !v)}
+              className="flex w-full items-center justify-between text-xs font-semibold text-slate-700 hover:text-blue-700"
+              aria-expanded={showDetailedList}
+            >
+              <span className="flex items-center gap-1.5">
+                {showDetailedList ? (
+                  <EyeOff className="h-3.5 w-3.5 text-slate-500" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5 text-slate-500" />
+                )}
+                Xem chi tiết {submissionList.length} dòng frame sẽ nộp
+              </span>
+              {showDetailedList ? (
+                <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              )}
+            </button>
+
+            {showDetailedList && (
+              <div className="mt-2.5 max-h-60 space-y-1 overflow-y-auto rounded-lg border border-slate-100 bg-slate-50 p-2 font-mono text-[11px]">
+                {submissionList.map((entry, idx) => (
+                  <div
+                    key={entry.submission_id}
+                    className="flex items-center justify-between rounded bg-white px-2 py-1 text-slate-700 shadow-2xs"
+                  >
+                    <span>
+                      <strong className="text-slate-400">#{idx + 1}</strong>{' '}
+                      <span className="font-semibold text-slate-900">
+                        {sanitizeVideoIdForSubmission(entry.video_id)}
+                      </span>
+                    </span>
+                    <span>
+                      {entry.task_type === 'TRAKE' ? (
+                        entry.frame_ids.join(', ')
+                      ) : entry.task_type === 'QA' ? (
+                        <>
+                          Frame {entry.frame_id} ·{' '}
+                          <span className="font-sans font-medium text-emerald-700">
+                            {entry.answer}
+                          </span>
+                        </>
+                      ) : (
+                        `Frame ${entry.frame_id}`
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
 
-      {availableTasks.length > 0 ? (
-        <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-slate-50 p-4">
-          {availableTasks.map((task) => (
-            <Button key={task} size="xs" variant="primary" onClick={() => downloadCsv(task, submissionList)}>
-              <Download className="mr-1 h-3.5 w-3.5" /> Export {task} CSV
-            </Button>
-          ))}
+      {/* 5. Footer with Visual Budget Bar and Export Button */}
+      <div className="border-t border-slate-200 bg-white p-4 sm:p-5">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-semibold">
+            <span className="text-slate-700">Ngân sách nộp bài:</span>
+            <span
+              className={
+                totalSlots >= 100
+                  ? 'text-amber-700'
+                  : totalSlots > 0
+                    ? 'text-blue-700'
+                    : 'text-slate-500'
+              }
+            >
+              {totalSlots}/100 slots{' '}
+              <span className="font-normal text-slate-400">
+                ({remainingSlots > 0 ? `còn trống ${remainingSlots}` : 'đầy'})
+              </span>
+            </span>
+          </div>
+
+          {/* Progress bar */}
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              className={`h-full transition-all duration-300 ${
+                totalSlots >= 100 ? 'bg-amber-500' : 'bg-blue-600'
+              }`}
+              style={{ width: `${Math.min(100, (totalSlots / 100) * 100)}%` }}
+            />
+          </div>
         </div>
-      ) : null}
+
+        <div className="mt-4 flex gap-2">
+          <Button
+            size="md"
+            variant="primary"
+            disabled={totalSlots === 0}
+            onClick={() => downloadCsv(taskType, submissionList)}
+            className="flex-1 justify-center gap-1.5 py-2.5 text-xs font-bold shadow-sm"
+          >
+            <Download className="h-4 w-4" />
+            Tải CSV ({totalSlots})
+          </Button>
+          <Button
+            size="md"
+            variant="secondary"
+            disabled={totalSlots === 0}
+            onClick={() => {
+              const text = buildShareableText(taskType, submissionList, fpsMap);
+              if (!text) return;
+              navigator.clipboard.writeText(text).then(() => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              });
+            }}
+            className="shrink-0 justify-center gap-1.5 py-2.5 text-xs font-bold shadow-sm"
+            title="Copy danh sách đáp án để gửi cho bạn bè kiểm tra"
+          >
+            {copied ? (
+              <>
+                <Check className="h-4 w-4 text-emerald-600" />
+                Đã copy!
+              </>
+            ) : (
+              <>
+                <ClipboardCopy className="h-4 w-4" />
+                Copy
+              </>
+            )}
+          </Button>
+        </div>
+      </div>
     </aside>
   );
-};
+});

@@ -17,10 +17,21 @@ export async function mockWorkflowApi(page: Page, task: 'KIS' | 'QA') {
     task === 'KIS'
       ? {
           task_type: 'KIS',
-          results: [{ video_id: 'L01_V001', frame_id: 505, score: 0.98, source: 'visual' }],
+          query_id: 'query-e2e',
+          results: [{
+            video_id: 'L01_V001',
+            frame_id: 505,
+            score: 0.98,
+            source: 'visual',
+            timestamp: 20.2,
+            keyframe_index: 42,
+            thumbnail_url: '/api/v1/keyframes/L01_V001/505/image?keyframe_index=42',
+            metadata: { keyframe_index: 42 },
+          }],
         }
       : {
           task_type: 'QA',
+          query_id: 'query-e2e',
           answer: 'màu xanh',
           confidence: 0.91,
           video_id: 'L05_V005',

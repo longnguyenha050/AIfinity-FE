@@ -11,6 +11,7 @@ describe('QAPanel Component', () => {
     frame_id: 150,
     answer: 'Xe máy màu xanh dương',
     confidence: 0.94,
+    evidence_mode: 'visual',
   };
 
   it('renders QA answer and confidence', () => {
@@ -18,5 +19,19 @@ describe('QAPanel Component', () => {
 
     expect(screen.getByDisplayValue('Xe máy màu xanh dương')).toBeInTheDocument();
     expect(screen.getByText(/QA Answer Solver/i)).toBeInTheDocument();
+    expect(screen.getByText('Visual QA')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Accept Answer & Evidence/i })).toBeEnabled();
+  });
+
+  it('shows backend failure semantics and blocks submission', () => {
+    render(
+      <QAPanel
+        qaResult={{ ...mockResult, evidence_mode: 'error', answer: 'UNKNOWN', confidence: 0 }}
+        onAcceptCandidate={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('QA error')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Accept Answer & Evidence/i })).toBeDisabled();
   });
 });

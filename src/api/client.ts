@@ -1,4 +1,5 @@
 import {
+  FpsMap,
   KeyframeDetail,
   KeyframeNeighborsResponse,
   ParsedQuery,
@@ -8,6 +9,8 @@ import {
   WorkflowResult,
   HealthResponse,
   InspectionMergeResponse,
+  VideoRetrievalRequest,
+  VideoScopedResult,
 } from "./types";
 
 const BASE_URL = "/api/v1";
@@ -101,6 +104,12 @@ export const api = {
       body: JSON.stringify({ version }),
     }),
 
+  rerunQuery: (queryId: string, parsedQuery: ParsedQuery): Promise<QueryStateRecord> =>
+    request<QueryStateRecord>(`/queries/${queryId}/rerun`, {
+      method: "POST",
+      body: JSON.stringify({ parsed_query: parsedQuery }),
+    }),
+
   executeApprovedQuery: (queryId: string): Promise<WorkflowResult> =>
     request<WorkflowResult>(`/queries/${queryId}/execute`, {
       method: "POST",
@@ -112,8 +121,8 @@ export const api = {
   getKeyframeNeighbors: (
     videoId: string,
     frameId: number,
-    before: number = 5,
-    after: number = 5,
+    before: number = 10,
+    after: number = 10,
     keyframeIndex?: number | null
   ): Promise<KeyframeNeighborsResponse> =>
     request<KeyframeNeighborsResponse>(
@@ -141,5 +150,19 @@ export const api = {
       throw new Error(errorData.detail || `Request failed with status ${response.status}`);
     }
     return response.json();
-  }
+  },
+  // Video-scoped deep retrieval
+  retrieveVideoScoped: (
+    queryId: string,
+    videoId: string,
+    data: VideoRetrievalRequest = {}
+  ): Promise<VideoScopedResult> =>
+    request<VideoScopedResult>(`/queries/${queryId}/videos/${encodeURIComponent(videoId)}/retrieve`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  // Fps map (full, ~200KB; fetch once and cache)
+  getFpsMap: (): Promise<FpsMap> =>
+    request<FpsMap>(`/fps-map`),
 };

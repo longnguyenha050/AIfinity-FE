@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { TaskType } from '../../api/types';
+import React, { useRef, useState } from 'react';
+import { Language, RerankMode, TaskType } from '../../api/types';
 import { Button } from '../../components/Button';
 import { Search, RotateCcw, Check, SlidersHorizontal, ChevronDown, ChevronUp } from 'lucide-react';
 
@@ -8,14 +8,16 @@ interface QueryBarProps {
   setQuery: (q: string) => void;
   taskType: TaskType;
   setTaskType: (t: TaskType) => void;
+  language?: Language;
+  setLanguage?: (language: Language) => void;
+  unavailableLanguages?: Language[];
+  rerankMode?: RerankMode;
+  setRerankMode?: (mode: RerankMode) => void;
   mode?: 'auto' | 'review';
   setMode?: (m: 'auto' | 'review') => void;
   onSearch: () => void;
   isLoading: boolean;
   currentState: string;
-  workflowStartedAt?: string | null;
-  workflowCompletedAt?: string | null;
-  retrievalDurationMs?: number | null;
   onReset: () => void;
   topKSettings?: TopKSettings;
   setTopKSettings?: (settings: TopKSettings) => void;
@@ -28,16 +30,18 @@ export interface TopKSettings {
   objectTopK: number;
   fusionTopK: number;
   rerankTopK: number;
+  vlmRerankTopK: number;
   qaTopK: number;
 }
 
 const DEFAULT_TOP_K: TopKSettings = {
-  visualTopK: 50,
-  captionTopK: 50,
-  ocrTopK: 50,
-  objectTopK: 50,
-  fusionTopK: 50,
-  rerankTopK: 20,
+  visualTopK: 100,
+  captionTopK: 100,
+  ocrTopK: 100,
+  objectTopK: 100,
+  fusionTopK: 100,
+  rerankTopK: 100,
+  vlmRerankTopK: 100,
   qaTopK: 3,
 };
 
@@ -48,6 +52,7 @@ const TOP_K_FIELDS: Array<{ key: keyof TopKSettings; label: string; max: number 
   { key: 'objectTopK', label: 'Elasticsearch Object', max: 500 },
   { key: 'fusionTopK', label: 'Fusion', max: 200 },
   { key: 'rerankTopK', label: 'LLM Rerank', max: 100 },
+  { key: 'vlmRerankTopK', label: 'VLM Rerank', max: 100 },
   { key: 'qaTopK', label: 'QA Evidence', max: 20 },
 ];
 
@@ -56,48 +61,25 @@ export const QueryBar: React.FC<QueryBarProps> = ({
   setQuery,
   taskType,
   setTaskType,
+  language = 'vi',
+  setLanguage,
+  unavailableLanguages = [],
+  rerankMode = 'off',
+  setRerankMode,
   mode = 'auto',
   setMode,
   onSearch,
   isLoading,
   currentState,
-  workflowStartedAt,
-  workflowCompletedAt,
-  retrievalDurationMs,
   onReset,
   topKSettings = DEFAULT_TOP_K,
   setTopKSettings,
 }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const isWorkflowRunning = Boolean(workflowStartedAt) && workflowCompletedAt == null;
-
-  useEffect(() => {
-    if (!isWorkflowRunning) return;
-    setNowMs(Date.now());
-    const intervalId = window.setInterval(() => setNowMs(Date.now()), 100);
-    return () => window.clearInterval(intervalId);
-  }, [isWorkflowRunning]);
-
-  const elapsedWorkflowMs = workflowStartedAt ? Math.max(
-    0,
-    (workflowCompletedAt ? new Date(workflowCompletedAt).getTime() : nowMs)
-      - new Date(workflowStartedAt).getTime(),
-  ) : null;
-  const workflowTimerLabel = elapsedWorkflowMs == null
-    ? null
-    : elapsedWorkflowMs < 1000
-      ? `${Math.round(elapsedWorkflowMs)}ms`
-      : `${(elapsedWorkflowMs / 1000).toFixed(1)}s`;
-  const retrievalTimerLabel = retrievalDurationMs == null
-    ? null
-    : retrievalDurationMs < 1000
-      ? `${Math.round(retrievalDurationMs)}ms`
-      : `${(retrievalDurationMs / 1000).toFixed(1)}s`;
 
   const steps = [
-    { label: 'Parsed', active: ['CREATED', 'QUERY_PARSED', 'PENDING_QUERY_REVIEW'], done: ['QUERY_APPROVED', 'SEARCHING', 'FUSING', 'RERANKING', 'ANSWERING', 'COMPLETED', 'COMPLETED_WITH_ERRORS'] },
+    { label: 'Parsed', active: ['CREATED', 'QUERY_PARSED', 'PENDING_QUERY_REVIEW'], done: ['QUERY_APPROVED', 'ENHANCED', 'PENDING_ENHANCEMENT_REVIEW', 'SEARCHING', 'FUSING', 'RERANKING', 'ANSWERING', 'COMPLETED', 'COMPLETED_WITH_ERRORS'] },
     { label: 'Retrieved', active: ['SEARCHING'], done: ['FUSING', 'RERANKING', 'ANSWERING', 'COMPLETED', 'COMPLETED_WITH_ERRORS'] },
     { label: 'Reranked', active: ['RERANKING', 'ANSWERING'], done: ['COMPLETED', 'COMPLETED_WITH_ERRORS'] },
   ];
@@ -127,7 +109,9 @@ export const QueryBar: React.FC<QueryBarProps> = ({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Nhập câu truy vấn tìm kiếm video AIC 2026... (Ấn '/' để nhắm vào ô này)"
+          placeholder={language === 'en'
+            ? "Enter an English video search query... (Press '/' to focus)"
+            : "Nhập câu truy vấn tìm kiếm video AIC 2026... (Ấn '/' để nhắm vào ô này)"}
           rows={2}
           className="w-full pl-10 pr-24 py-2.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-sans text-slate-900 placeholder:text-slate-400 focus:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30 resize-none transition-[background-color,border-color,box-shadow]"
         />
@@ -158,6 +142,29 @@ export const QueryBar: React.FC<QueryBarProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs pt-1 border-t border-slate-100">
         {/* Left Controls */}
         <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-md border border-slate-200" aria-label="Dataset language">
+            <span className="text-[11px] font-medium text-slate-500 px-2">Dataset:</span>
+            {(['vi', 'en'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setLanguage?.(value)}
+                disabled={unavailableLanguages.includes(value)}
+                aria-pressed={language === value}
+                title={unavailableLanguages.includes(value) ? `${value.toUpperCase()} dataset is unavailable` : undefined}
+                className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
+                  unavailableLanguages.includes(value)
+                    ? 'cursor-not-allowed text-slate-300'
+                    : language === value
+                    ? 'bg-violet-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                }`}
+              >
+                {value.toUpperCase()}
+              </button>
+            ))}
+          </div>
+
           {/* Task Type Selector */}
           <div className="flex items-center gap-1.5 bg-slate-100 p-0.5 rounded-md border border-slate-200">
             <span className="text-[11px] font-medium text-slate-500 px-2">Task:</span>
@@ -176,6 +183,22 @@ export const QueryBar: React.FC<QueryBarProps> = ({
               </button>
             ))}
           </div>
+
+          {/* Per-query reranker selector */}
+          <label className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-100 px-2 py-1">
+            <span className="text-[11px] font-medium text-slate-500">Reranker:</span>
+            <select
+              aria-label="Chọn chế độ reranker"
+              value={rerankMode}
+              onChange={(event) => setRerankMode?.(event.target.value as RerankMode)}
+              className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-xs font-semibold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30"
+            >
+              <option value="text">LLM</option>
+              <option value="vlm">VLM</option>
+              <option value="hybrid">Hybrid</option>
+              <option value="off">RRF only</option>
+            </select>
+          </label>
 
           {setMode && (
             <div
@@ -221,28 +244,6 @@ export const QueryBar: React.FC<QueryBarProps> = ({
 
         {/* Compact Step Indicator */}
         <div className="flex items-center gap-2">
-          {workflowTimerLabel && (
-            <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] ${
-                isWorkflowRunning
-                  ? 'border-blue-200 bg-blue-50 text-blue-700'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-              }`}
-              title="End-to-end time from workflow creation to completion"
-              data-testid="search-timer"
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${isWorkflowRunning ? 'bg-blue-600 animate-pulse' : 'bg-emerald-600'}`} />
-              Total: {workflowTimerLabel}
-            </span>
-          )}
-          {retrievalTimerLabel && (
-            <span
-              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600"
-              title="Time after Query Understanding enters retrieval"
-            >
-              Pipeline: {retrievalTimerLabel}
-            </span>
-          )}
           {steps.map((step, idx) => {
             const isDone = step.done.includes(currentState);
             const isActive = step.active.includes(currentState);

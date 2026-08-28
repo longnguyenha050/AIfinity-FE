@@ -412,6 +412,8 @@ export interface QueryStateRecord {
   task_type?: TaskType | "auto" | null;
   rerank_mode?: RerankMode | null;
   state: QueryState;
+  input_type?: "text" | "image";
+  input_image?: InputImageMetadata | null;
   visual_top_k?: number | null;
   caption_top_k?: number | null;
   ocr_top_k?: number | null;
@@ -440,6 +442,30 @@ export interface QueryStateRecord {
     action: string;
     version?: number;
   }>;
+}
+
+export interface InputImageMetadata {
+  sha256: string;
+  mime_type: string;
+  width: number;
+  height: number;
+  byte_size: number;
+}
+
+export interface ImageSearchOptions {
+  language?: Language;
+  visual_top_k?: number;
+  result_top_k?: number;
+}
+
+export interface ImageSearchResult {
+  query_id: string;
+  search_type: "image";
+  results: Candidate[];
+  engine_traces: EngineTraceInfo[];
+  input_image: InputImageMetadata;
+  duration_ms: number;
+  token_usage?: TokenUsageSummary | null;
 }
 
 export interface KeyframeDetail {

@@ -62,6 +62,7 @@ export default function App() {
   );
   const [mode, setMode] = useState<'auto' | 'review'>('auto');
   const [rerankMode, setRerankMode] = useState<RerankMode>('off');
+  const [searchMode, setSearchMode] = useState<'text' | 'image'>('text');
 
   const setLanguage = (value: Language) => {
     setLanguageState(value);
@@ -370,6 +371,7 @@ export default function App() {
     if (!queryId) return;
     void api.getQuery(queryId).then((record) => {
       setCurrentStateRecord(record);
+      setSearchMode(record.input_type === 'image' ? 'image' : 'text');
       setQuery(record.raw_query);
       setLanguage(record.language ?? record.parsed_query?.language ?? 'vi');
       setTaskType(getRecordTaskType(record));
@@ -442,6 +444,44 @@ export default function App() {
       setIsLoading(false);
      }
    };
+
+  const handleExecuteImageSearch = async (file: File) => {
+    setIsLoading(true);
+    setSearchError(null);
+    setHistoryResultMessage(null);
+    setQaResult(null);
+    setTrakeResult(null);
+    setSelectedCandidate(null);
+    setCandidates([]);
+    setSubmissionBlocks([]);
+    setAcceptedCandidateIds([]);
+    setRejectedCandidateIds([]);
+
+    try {
+      const searchResult = await api.searchImage(file, {
+        language,
+        visual_top_k: topKSettings.visualTopK,
+        result_top_k: Math.min(topKSettings.visualTopK, 50),
+      });
+
+      const result: WorkflowResult = {
+        task_type: 'KIS',
+        query_id: searchResult.query_id,
+        results: searchResult.results,
+        token_usage: searchResult.token_usage,
+      };
+      applyWorkflowResult(result);
+
+      const record = await api.getQuery(searchResult.query_id);
+      setCurrentStateRecord(record);
+      setQueryIdInUrl(record.query_id);
+    } catch (err) {
+      console.error('Image search error:', err);
+      setSearchError(err instanceof Error ? err.message : 'Không thể hoàn tất tìm kiếm bằng ảnh.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const handleApproveQueryPlan = async (updatedParsed: ParsedQuery) => {
      if (!currentStateRecord) return;
@@ -739,6 +779,9 @@ export default function App() {
           setRerankMode={setRerankMode}
           mode={mode}
           setMode={setMode}
+          searchMode={searchMode}
+          setSearchMode={setSearchMode}
+          onImageSearch={(file) => void handleExecuteImageSearch(file)}
           onSearch={() => void handleExecuteSearch()}
           isLoading={isLoading}
           currentState={currentStateRecord?.state || 'IDLE'}
@@ -920,10 +963,11 @@ export default function App() {
           setSubmissionBlocks([]);
           setAcceptedCandidateIds([]);
           setRejectedCandidateIds([]);
+          setSearchMode(record.input_type === 'image' ? 'image' : 'text');
           setQuery(record.raw_query);
           setLanguage(record.language ?? record.parsed_query?.language ?? 'vi');
           setTaskType(getRecordTaskType(record));
-          setRerankMode(record.rerank_mode ?? 'text');
+          setRerankMode(record.rerank_mode ?? 'off');
           setTopKSettings((previous) => ({
             ...previous,
             visualTopK: record.visual_top_k ?? previous.visualTopK,

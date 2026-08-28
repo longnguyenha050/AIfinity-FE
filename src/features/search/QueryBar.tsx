@@ -1,8 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { Language, RerankMode, TaskType } from '../../api/types';
 import { Button } from '../../components/Button';
-import { Search, RotateCcw, Check, SlidersHorizontal, ChevronDown, ChevronUp } from 'lucide-react';
-
+import { Search, RotateCcw, SlidersHorizontal, ChevronDown, ChevronUp, Image as ImageIcon, Check } from 'lucide-react';
+import { ImageSearchInput } from './ImageSearchInput';
 interface QueryBarProps {
   query: string;
   setQuery: (q: string) => void;
@@ -16,6 +16,9 @@ interface QueryBarProps {
   mode?: 'auto' | 'review';
   setMode?: (m: 'auto' | 'review') => void;
   onSearch: () => void;
+  searchMode?: 'text' | 'image';
+  setSearchMode?: (mode: 'text' | 'image') => void;
+  onImageSearch?: (file: File) => void;
   isLoading: boolean;
   currentState: string;
   onReset: () => void;
@@ -68,6 +71,9 @@ export const QueryBar: React.FC<QueryBarProps> = ({
   setRerankMode,
   mode = 'auto',
   setMode,
+  searchMode = 'text',
+  setSearchMode,
+  onImageSearch,
   onSearch,
   isLoading,
   currentState,
@@ -95,49 +101,87 @@ export const QueryBar: React.FC<QueryBarProps> = ({
 
   return (
     <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-subtle space-y-3">
-      {/* Search Input Box */}
-      <div className="relative flex items-center">
-        <label htmlFor="main-search-query" className="sr-only">Câu truy vấn video</label>
-        <div className="absolute left-3.5 top-3.5 text-slate-400">
-          <Search className="w-4 h-4" />
-        </div>
-        <textarea
-          id="main-search-query"
-          name="search-query"
-          autoComplete="off"
-          ref={inputRef}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={language === 'en'
-            ? "Enter an English video search query... (Press '/' to focus)"
-            : "Nhập câu truy vấn tìm kiếm video AIC 2026... (Ấn '/' để nhắm vào ô này)"}
-          rows={2}
-          className="w-full pl-10 pr-24 py-2.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-sans text-slate-900 placeholder:text-slate-400 focus:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30 resize-none transition-[background-color,border-color,box-shadow]"
-        />
-        <div className="absolute right-3 top-3 flex items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={onReset}
-            title="Reset quy trình"
-            className="h-8 px-2 text-slate-500 hover:text-slate-700"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={onSearch}
-            isLoading={isLoading}
-            disabled={!query.trim()}
-            className="h-8 shadow-xs"
-          >
-            <Search className="w-3.5 h-3.5 mr-1" /> Tìm kiếm
-          </Button>
-        </div>
+      {/* Mode Switcher: Text Search vs Image Search */}
+      <div className="flex items-center gap-1 border-b border-slate-100 pb-2.5">
+        <button
+          type="button"
+          onClick={() => setSearchMode?.('text')}
+          aria-pressed={searchMode === 'text'}
+          className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+            searchMode === 'text'
+              ? 'bg-blue-50 text-blue-700 border border-blue-200 shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <Search className="w-3.5 h-3.5" />
+          <span>Tìm bằng văn bản</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSearchMode?.('image')}
+          aria-pressed={searchMode === 'image'}
+          className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+            searchMode === 'image'
+              ? 'bg-blue-50 text-blue-700 border border-blue-200 shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <ImageIcon className="w-3.5 h-3.5" />
+          <span>Tìm bằng hình ảnh</span>
+        </button>
       </div>
 
+      {searchMode === 'image' ? (
+        /* Image Search Drop Zone / Preview */
+        <ImageSearchInput
+          onSearch={(file) => onImageSearch?.(file)}
+          isLoading={isLoading}
+          onClear={onReset}
+        />
+      ) : (
+        /* Search Input Box */
+        <div className="relative flex items-center">
+          <label htmlFor="main-search-query" className="sr-only">Câu truy vấn video</label>
+          <div className="absolute left-3.5 top-3.5 text-slate-400">
+            <Search className="w-4 h-4" />
+          </div>
+          <textarea
+            id="main-search-query"
+            name="search-query"
+            autoComplete="off"
+            ref={inputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={language === 'en'
+              ? "Enter an English video search query... (Press '/' to focus)"
+              : "Nhập câu truy vấn tìm kiếm video AIC 2026... (Ấn '/' để nhắm vào ô này)"}
+            rows={2}
+            className="w-full pl-10 pr-24 py-2.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-sans text-slate-900 placeholder:text-slate-400 focus:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30 resize-none transition-[background-color,border-color,box-shadow]"
+          />
+          <div className="absolute right-3 top-3 flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={onReset}
+              title="Reset quy trình"
+              className="h-8 px-2 text-slate-500 hover:text-slate-700"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={onSearch}
+              isLoading={isLoading}
+              disabled={!query.trim()}
+              className="h-8 shadow-xs"
+            >
+              <Search className="w-3.5 h-3.5 mr-1" /> Tìm kiếm
+            </Button>
+          </div>
+        </div>
+      )}
       {/* Control Bar: Task, Mode, Advanced & Compact Step Indicator */}
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs pt-1 border-t border-slate-100">
         {/* Left Controls */}
@@ -165,42 +209,46 @@ export const QueryBar: React.FC<QueryBarProps> = ({
             ))}
           </div>
 
-          {/* Task Type Selector */}
-          <div className="flex items-center gap-1.5 bg-slate-100 p-0.5 rounded-md border border-slate-200">
-            <span className="text-[11px] font-medium text-slate-500 px-2">Task:</span>
-            {(['KIS', 'QA', 'TRAKE'] as const).map((t) => (
-              <button
-                key={t}
-                onClick={() => setTaskType(t)}
-                aria-pressed={taskType === t}
-                className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
-                  taskType === t
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                }`}
+          {/* Task Type Selector (Text search only) */}
+          {searchMode === 'text' && (
+            <div className="flex items-center gap-1.5 bg-slate-100 p-0.5 rounded-md border border-slate-200">
+              <span className="text-[11px] font-medium text-slate-500 px-2">Task:</span>
+              {(['KIS', 'QA', 'TRAKE'] as const).map((t) => (
+                <button
+                  key={t}
+                  onClick={() => setTaskType(t)}
+                  aria-pressed={taskType === t}
+                  className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
+                    taskType === t
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Per-query reranker selector (Text search only) */}
+          {searchMode === 'text' && (
+            <label className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-100 px-2 py-1">
+              <span className="text-[11px] font-medium text-slate-500">Reranker:</span>
+              <select
+                aria-label="Chọn chế độ reranker"
+                value={rerankMode}
+                onChange={(event) => setRerankMode?.(event.target.value as RerankMode)}
+                className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-xs font-semibold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30"
               >
-                {t}
-              </button>
-            ))}
-          </div>
+                <option value="text">LLM</option>
+                <option value="vlm">VLM</option>
+                <option value="hybrid">Hybrid</option>
+                <option value="off">RRF only</option>
+              </select>
+            </label>
+          )}
 
-          {/* Per-query reranker selector */}
-          <label className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-100 px-2 py-1">
-            <span className="text-[11px] font-medium text-slate-500">Reranker:</span>
-            <select
-              aria-label="Chọn chế độ reranker"
-              value={rerankMode}
-              onChange={(event) => setRerankMode?.(event.target.value as RerankMode)}
-              className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-xs font-semibold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30"
-            >
-              <option value="text">LLM</option>
-              <option value="vlm">VLM</option>
-              <option value="hybrid">Hybrid</option>
-              <option value="off">RRF only</option>
-            </select>
-          </label>
-
-          {setMode && (
+          {searchMode === 'text' && setMode && (
             <div
               className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 p-0.5"
               aria-label="Chế độ thực thi"

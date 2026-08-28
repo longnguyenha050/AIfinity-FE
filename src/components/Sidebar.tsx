@@ -1,4 +1,4 @@
-import { Search, CheckSquare, Clock, Library, Menu } from 'lucide-react';
+import { Search, CheckSquare, Library, Menu } from 'lucide-react';
 import { clsx } from 'clsx';
 import { Button } from './Button';
 

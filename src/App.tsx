@@ -39,6 +39,7 @@ import type { TopKSettings } from './features/search/QueryBar';
 import { Sidebar, type PageType } from './components/Sidebar';
 import { InspectionPage } from './features/inspection/InspectionPage';
 import { HistoryPage } from './features/history/HistoryPage';
+import { LibraryPage } from './features/library/LibraryPage';
 
 const setQueryIdInUrl = (queryId: string | null) => {
   const url = new URL(window.location.href);
@@ -733,7 +734,7 @@ export default function App() {
             <span>AIC 2026</span>
             <span className="text-slate-300 font-normal">·</span>
             <span className="text-slate-600 font-normal text-sm">
-              {activePage === 'query' ? 'Video Retrieval' : activePage === 'inspection' ? 'Inspection' : 'History'}
+              {activePage === 'query' ? 'Video Retrieval' : activePage === 'inspection' ? 'Inspection' : activePage === 'library' ? 'Library' : 'History'}
             </span>
           </h1>
         </div>
@@ -931,6 +932,7 @@ export default function App() {
         </>}
 
         {activePage === 'inspection' && <InspectionPage />}
+        {activePage === 'library' && <LibraryPage />}
         {activePage === 'history' && <HistoryPage />}
       </main>
 

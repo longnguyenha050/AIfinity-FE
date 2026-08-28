@@ -178,11 +178,6 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
       </div>
 
       <div className="relative aspect-video overflow-hidden bg-slate-100">
-        {isExactMetadataMatch && (
-          <span className="absolute left-2.5 top-2.5 z-10 rounded-md border border-emerald-200 bg-emerald-600 px-2 py-1 text-[9px] font-semibold text-white shadow-sm">
-            Có trong database
-          </span>
-        )}
         {shouldHideImage ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-500">
             <ImageOff className="h-6 w-6 text-slate-400" />

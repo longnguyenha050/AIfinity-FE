@@ -527,6 +527,55 @@ export interface InspectionMergeResponse {
   total_unique_frames: number;
 }
 
+export interface LibraryFrame {
+  frame_id: number;
+  keyframe_index?: number | null;
+  timestamp?: number | null;
+  image_url: string;
+  watch_url?: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface LibraryBatchSummary {
+  batch_id: string;
+  video_count: number;
+  frame_count: number;
+}
+
+export interface LibraryVideoSummary {
+  video_id: string;
+  frame_count: number;
+}
+
+export interface LibraryVideo {
+  video_id: string;
+  frame_count: number;
+  frames: LibraryFrame[];
+}
+
+export interface LibraryVideoPage {
+  video_id: string;
+  page: number;
+  page_size: number;
+  total_frames: number;
+  total_pages: number;
+  frames: LibraryFrame[];
+}
+
+export interface LibraryBatch {
+  batch_id: string;
+  video_count: number;
+  frame_count: number;
+  videos: LibraryVideo[];
+}
+
+export interface LibraryResponse {
+  total_batches: number;
+  total_videos: number;
+  total_frames: number;
+  groups: LibraryBatch[];
+}
+
 // --- Fps map ---
 export interface FpsInfo {
   fps: number;

@@ -1,8 +1,8 @@
-import { Search, CheckSquare, Clock, Menu } from 'lucide-react';
+import { Search, CheckSquare, Clock, Library, Menu } from 'lucide-react';
 import { clsx } from 'clsx';
 import { Button } from './Button';
 
-export type PageType = 'query' | 'inspection' | 'history';
+export type PageType = 'query' | 'inspection' | 'library' | 'history';
 
 interface SidebarProps {
   activePage: PageType;
@@ -15,7 +15,7 @@ export function Sidebar({ activePage, onChangePage, isCollapsed, onToggleCollaps
   const navItems = [
     { id: 'query' as PageType, label: 'Truy vấn', icon: Search },
     { id: 'inspection' as PageType, label: 'Kiểm tra', icon: CheckSquare },
-    { id: 'history' as PageType, label: 'Lịch sử', icon: Clock },
+    { id: 'library' as PageType, label: 'Thư viện', icon: Library },
   ];
 
   return (

@@ -11,6 +11,10 @@ import {
   WorkflowResult,
   HealthResponse,
   InspectionMergeResponse,
+  LibraryResponse,
+  LibraryBatchSummary,
+  LibraryVideoSummary,
+  LibraryVideoPage,
   VideoRetrievalRequest,
   VideoScopedResult,
 } from "./types";
@@ -189,4 +193,16 @@ export const api = {
   // Fps map (full, ~200KB; fetch once and cache)
   getFpsMap: (): Promise<FpsMap> =>
     request<FpsMap>(`/fps-map`),
+
+  getLibrary: (): Promise<LibraryResponse> =>
+    request<LibraryResponse>(`/library`),
+
+  getLibraryBatches: (): Promise<LibraryBatchSummary[]> =>
+    request<LibraryBatchSummary[]>(`/library/batches`),
+
+  getLibraryBatchVideos: (batchId: string): Promise<LibraryVideoSummary[]> =>
+    request<LibraryVideoSummary[]>(`/library/batches/${encodeURIComponent(batchId)}/videos`),
+
+  getLibraryVideo: (videoId: string, page: number = 1, pageSize: number = 24): Promise<LibraryVideoPage> =>
+    request<LibraryVideoPage>(`/library/videos/${encodeURIComponent(videoId)}?page=${page}&page_size=${pageSize}`),
 };

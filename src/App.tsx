@@ -307,17 +307,32 @@ export default function App() {
       setAcceptedCandidateIds([mapped[0].candidate_id]);
     } else if (result.task_type === 'TRAKE') {
       setTrakeResult(result);
+      const topSequence = result.sequences?.find(
+        (sequence) => sequence.video_id === result.video_id
+          && sequence.frame_ids.length === result.frame_ids.length
+          && sequence.frame_ids.every((frameId, index) => frameId === result.frame_ids[index])
+      );
+      const trakeFrameSource = topSequence?.source ?? 'unknown';
+      const trakeFps = fpsMap?.[result.video_id]?.fps ?? 25;
       const mapped: Candidate[] = result.frame_ids.map((fid: number, idx: number) => ({
         candidate_id: `cand_${result.video_id}_${fid}`,
         keyframe_id: `${result.video_id}/${fid.toString().padStart(3, '0')}`,
         video_id: result.video_id,
         frame_id: fid,
-        timestamp: 0,
+        timestamp: fid / trakeFps,
         source: 'visual',
         score: 0,
         final_score: undefined,
         rank: idx + 1,
-        metadata: { score_available: false, timestamp_available: false, task_type: 'TRAKE', event_index: idx + 1 },
+        metadata: {
+          score_available: false,
+          timestamp_available: true,
+          fps: trakeFps,
+          task_type: 'TRAKE',
+          event_index: idx + 1,
+          trake_frame_source: trakeFrameSource,
+          exact_keyframe: ['dp', 'dp_alt', 'lineup'].includes(trakeFrameSource),
+        },
       }));
       setCandidates(mapped);
       if (result.frame_ids.length > 0) {
@@ -853,6 +868,7 @@ export default function App() {
           <TrakePanel
             result={trakeResult}
             candidates={candidates}
+            fpsMap={fpsMap}
             onSelectCandidate={(cand) => setSelectedCandidate(cand)}
             onAddSequenceToSubmission={(resultToSubmit) => {
               addSubmissionBlock({

@@ -25,12 +25,15 @@ export const EventCandidate: React.FC<EventCandidateProps> = ({
 }) => {
   const [imageFailed, setImageFailed] = useState(false);
   const timestampStr = candidate?.metadata?.timestamp_available !== false && candidate?.timestamp != null
-    ? `${Math.floor(candidate.timestamp / 60).toString().padStart(2, '0')}:${Math.floor(candidate.timestamp % 60).toString().padStart(2, '0')}`
+    ? `${Math.floor(candidate.timestamp / 60).toString().padStart(2, '0')}:${(candidate.timestamp % 60).toFixed(2).padStart(5, '0')}`
     : `Frame ${frameId}`;
   const candidateImageUrl = candidate?.thumbnail_url || candidate?.image_path;
-  const imageUrl = candidateImageUrl?.startsWith('http://') || candidateImageUrl?.startsWith('https://')
+  const exactKeyframe = candidate?.metadata?.exact_keyframe !== false;
+  const imageUrl = candidateImageUrl
     ? candidateImageUrl
-    : getKeyframeImageUrl(videoId, frameId, candidate?.metadata?.keyframe_index);
+    : exactKeyframe
+      ? getKeyframeImageUrl(videoId, frameId, candidate?.metadata?.keyframe_index)
+      : null;
 
   return (
     <div
@@ -61,7 +64,12 @@ export const EventCandidate: React.FC<EventCandidateProps> = ({
       </div>
 
       <div className="relative aspect-video bg-slate-900 rounded overflow-hidden flex items-center justify-center group">
-        {imageFailed ? (
+        {!imageUrl ? (
+          <div className="flex flex-col items-center gap-1 px-3 text-center text-slate-400">
+            <Film className="h-6 w-6" />
+            <span className="text-xs">Frame video, không phải keyframe trong database</span>
+          </div>
+        ) : imageFailed ? (
           <span className="text-xs text-slate-400">Không tải được keyframe</span>
         ) : (
           <img

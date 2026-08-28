@@ -1,10 +1,30 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Database, Film, Images, LoaderCircle, X } from 'lucide-react';
-import { api, withFreshKeyframeImageUrl } from '../../api/client';
+import { api, getKeyframeImageUrl, withFreshKeyframeImageUrl } from '../../api/client';
 import type { LibraryBatchSummary, LibraryFrame, LibraryVideoPage, LibraryVideoSummary } from '../../api/types';
 import { lockBodyScroll } from '../../utils/scrollLock';
 
 const FRAME_PAGE_SIZE = 24;
+
+const getLibraryFrameImageUrl = (videoId: string, frame: LibraryFrame) => {
+  const metadataIndex = frame.metadata?.keyframe_index;
+  const metadataFilename = frame.metadata?.keyframe_filename;
+  const relativePath = frame.metadata?.relative_keyframe_path;
+  const filenameIndex = typeof metadataFilename === 'string'
+    ? metadataFilename.match(/^(\d+)/)?.[1]
+    : undefined;
+  const pathIndex = typeof relativePath === 'string'
+    ? relativePath.match(/(?:^|[\\/])(\d+)\.[^.\\/]+$/)?.[1]
+    : undefined;
+  const keyframeIndex = frame.keyframe_index
+    ?? (typeof metadataIndex === 'number' || typeof metadataIndex === 'string' ? metadataIndex : null)
+    ?? filenameIndex
+    ?? pathIndex
+    ?? null;
+  return withFreshKeyframeImageUrl(
+    getKeyframeImageUrl(videoId, frame.frame_id, keyframeIndex)
+  );
+};
 
 export function LibraryPage() {
   const [batches, setBatches] = useState<LibraryBatchSummary[]>([]);
@@ -139,7 +159,7 @@ export function LibraryPage() {
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                 {selectedVideo.frames.map((frame) => (
                   <button type="button" onClick={() => setSelectedFrame(frame)} key={`${selectedVideo.video_id}-${frame.frame_id}`} className="overflow-hidden rounded-lg border border-slate-200 bg-white text-left transition hover:border-blue-400 hover:shadow-sm">
-                    <div className="relative aspect-video bg-slate-100"><img src={withFreshKeyframeImageUrl(frame.image_url)} alt={`${selectedVideo.video_id} frame ${frame.frame_id}`} loading="lazy" className="h-full w-full object-cover" /><span className="absolute bottom-2 left-2 rounded bg-blue-600/90 px-1.5 py-0.5 text-[9px] font-semibold text-white shadow">ES metadata</span></div>
+                    <div className="relative aspect-video bg-slate-100"><img src={getLibraryFrameImageUrl(selectedVideo.video_id, frame)} alt={`${selectedVideo.video_id} frame ${frame.frame_id}`} loading="lazy" className="h-full w-full object-cover" /><span className="absolute bottom-2 left-2 rounded bg-blue-600/90 px-1.5 py-0.5 text-[9px] font-semibold text-white shadow">ES metadata</span></div>
                     <div className="p-2 font-mono text-[10px] text-slate-600"><span className="font-semibold text-slate-900">Frame {frame.frame_id}</span>{frame.timestamp != null && <span className="float-right">{frame.timestamp.toFixed(2)}s</span>}<span className="mt-1 block font-sans text-[9px] text-blue-600">Nhấn để xem metadata</span></div>
                   </button>
                 ))}
@@ -170,7 +190,7 @@ export function LibraryPage() {
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto bg-slate-50/60 p-4 sm:p-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:overflow-hidden">
               <div className="min-w-0 space-y-3">
                 <div className="flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-950 shadow-sm">
-                  <img src={withFreshKeyframeImageUrl(selectedFrame.image_url)} alt={`Frame ${selectedFrame.frame_id}`} className="h-full w-full object-contain" />
+                  <img src={getLibraryFrameImageUrl(selectedVideo.video_id, selectedFrame)} alt={`Frame ${selectedFrame.frame_id}`} className="h-full w-full object-contain" />
                 </div>
                 <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-sm sm:grid-cols-4">
                   <div><p className="text-[9px] uppercase text-slate-400">Video</p><p className="mt-1 truncate font-mono font-semibold text-slate-800">{selectedVideo.video_id}</p></div>

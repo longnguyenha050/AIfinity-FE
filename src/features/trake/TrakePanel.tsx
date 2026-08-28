@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { TRAKEResult, Candidate } from '../../api/types';
+import React, { useEffect, useState } from 'react';
+import { TRAKEResult, Candidate, FpsMap } from '../../api/types';
+import { api } from '../../api/client';
 import { Panel } from '../../components/Panel';
 import { Badge } from '../../components/Badge';
 import { Button } from '../../components/Button';
@@ -10,6 +11,7 @@ import { Layers, Plus, CheckCircle2, AlertCircle } from 'lucide-react';
 interface TrakePanelProps {
   result: TRAKEResult;
   candidates?: Candidate[];
+  fpsMap?: FpsMap | null;
   onSelectCandidate?: (candidate: Candidate) => void;
   onAddSequenceToSubmission?: (result: TRAKEResult) => void;
 }
@@ -17,21 +19,78 @@ interface TrakePanelProps {
 export const TrakePanel: React.FC<TrakePanelProps> = ({
   result,
   candidates = [],
+  fpsMap,
   onSelectCandidate,
   onAddSequenceToSubmission,
 }) => {
   const [selectedEventIndex, setSelectedEventIndex] = useState(0);
+  const [resolvedCandidates, setResolvedCandidates] = useState<Record<number, Candidate>>({});
+  const topSequence = result.sequences?.find(
+    (sequence) => sequence.video_id === result.video_id
+      && sequence.frame_ids.length === result.frame_ids.length
+      && sequence.frame_ids.every((frameId, index) => frameId === result.frame_ids[index])
+  );
+  const trakeFrameSource = topSequence?.source ?? 'unknown';
+  const trakeFps = fpsMap?.[result.video_id]?.fps ?? 25;
+
+  useEffect(() => {
+    let cancelled = false;
+    setResolvedCandidates({});
+    void Promise.all(result.frame_ids.map(async (frameId, index) => {
+      const existing = candidates.find(
+        (candidate) => candidate.video_id === result.video_id && candidate.frame_id === frameId
+      );
+      if (existing?.metadata?.keyframe_index != null) return existing;
+      try {
+        const detail = await api.getKeyframeDetail(result.video_id, frameId);
+        if (detail.keyframe_index == null || detail.metadata?.exact_metadata_match === false) return null;
+        return {
+          ...(existing ?? {
+            candidate_id: `${result.video_id}_${frameId}`,
+            keyframe_id: detail.keyframe_id,
+            video_id: result.video_id,
+            frame_id: frameId,
+            score: 0,
+            rank: index + 1,
+            source: 'visual',
+          }),
+          timestamp: detail.timestamp,
+          image_path: detail.image_url,
+          thumbnail_url: detail.image_url,
+          metadata: {
+            ...(existing?.metadata ?? {}),
+            ...detail.metadata,
+            keyframe_index: detail.keyframe_index,
+            exact_keyframe: true,
+            timestamp_available: true,
+            score_available: false,
+          },
+        } satisfies Candidate;
+      } catch {
+        return null;
+      }
+    })).then((resolved) => {
+      if (cancelled) return;
+      setResolvedCandidates(Object.fromEntries(
+        resolved.filter((candidate): candidate is Candidate => candidate != null)
+          .map((candidate) => [candidate.frame_id, candidate])
+      ));
+    });
+    return () => { cancelled = true; };
+  }, [candidates, result.frame_ids, result.video_id]);
 
   // Generate candidates for frame_ids if matching ones are missing
   const frameCandidates: Candidate[] = result.frame_ids.map((fid, idx) => {
+    const resolved = resolvedCandidates[fid];
+    if (resolved) return resolved;
     const existing = candidates.find((c) => c.video_id === result.video_id && c.frame_id === fid);
-    if (existing) return existing;
+    if (existing?.metadata?.keyframe_index != null) return existing;
     return {
       candidate_id: `${result.video_id}_${fid}`,
       keyframe_id: `${result.video_id}/${fid.toString().padStart(4, '0')}`,
       video_id: result.video_id,
       frame_id: fid,
-      timestamp: 0,
+      timestamp: fid / trakeFps,
       score: 0,
       rank: idx + 1,
       source: 'visual',
@@ -39,7 +98,10 @@ export const TrakePanel: React.FC<TrakePanelProps> = ({
         task_type: 'TRAKE',
         event_index: idx + 1,
         score_available: false,
-        timestamp_available: false,
+        timestamp_available: true,
+        fps: trakeFps,
+        trake_frame_source: trakeFrameSource,
+        exact_keyframe: false,
       },
     };
   });

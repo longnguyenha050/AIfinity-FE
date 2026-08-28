@@ -30,18 +30,63 @@ export const parseTimestampSafe = (text: string): number | null => {
   }
   return null;
 };
+
+export const parseEventInput = (input: string, fps: number = 25): number | null => {
+  const clean = input.trim();
+  if (!clean) return null;
+  const parsedSec = parseTimestampSafe(clean);
+  if (clean.includes(':') || /^\d+(\.\d+)?s$/i.test(clean)) {
+    if (parsedSec != null && parsedSec >= 0) {
+      return Math.round(parsedSec * fps);
+    }
+    return null;
+  }
+  const num = Number.parseInt(clean, 10);
+  return Number.isNaN(num) || num < 0 ? null : num;
+};
+
+export const generateTrakeVariants = (
+  baseFrames: number[],
+  k: number,
+  frameMin: number = 0,
+  frameMax: number = Number.MAX_SAFE_INTEGER
+): number[][] => {
+  if (baseFrames.length === 0 || k <= 1) {
+    return [baseFrames];
+  }
+  const variants: number[][] = [];
+  // Offsets sequence: 0, +1, -1, +2, -2, +3, -3...
+  const offsets: number[] = [0];
+  for (let step = 1; offsets.length < k; step += 1) {
+    offsets.push(step);
+    if (offsets.length < k) offsets.push(-step);
+  }
+
+  for (const offset of offsets) {
+    const variant = baseFrames.map((f) =>
+      Math.max(frameMin, Math.min(frameMax, f + offset))
+    );
+    variants.push(variant);
+  }
+  return variants;
+};
+
+export const parseFrameIds = (text: string): number[] => {
+  if (!text) return [];
+  const parts = text.split(/[\s,;]+/).filter(Boolean);
+  const ids: number[] = [];
+  for (const part of parts) {
+    const num = Number.parseInt(part, 10);
+    if (!Number.isNaN(num) && num >= 0) {
+      ids.push(num);
+    }
+  }
+  return ids;
+};
 export const getBlockFrameRange = (
   block: SubmissionBlock,
   fpsMap?: Record<string, FpsInfo> | null
 ): { start: number; end: number; count: number } => {
-  if (block.task_type === 'TRAKE' && block.frame_ids && block.frame_ids.length > 0) {
-    return {
-      start: block.frame_ids[0],
-      end: block.frame_ids[block.frame_ids.length - 1],
-      count: block.frame_ids.length,
-    };
-  }
-
   const cleanVid = sanitizeVideoIdForSubmission(block.video_id);
   const info = fpsMap?.[cleanVid] || fpsMap?.[block.video_id];
   const frameMin = info?.frame_min ?? 0;
@@ -59,7 +104,8 @@ export const getBlockFrameRange = (
 export const flattenSubmissionBlocks = (
   blocks: SubmissionBlock[],
   fpsMap?: Record<string, FpsInfo> | null,
-  maxSlots: number = 100
+  maxSlots: number = 100,
+  activeMode: TaskType = 'KIS'
 ): SubmissionEntry[] => {
   const entries: SubmissionEntry[] = [];
   const seenIds = new Set<string>();
@@ -68,51 +114,64 @@ export const flattenSubmissionBlocks = (
     const videoId = sanitizeVideoIdForSubmission(block.video_id);
     if (!videoId) continue;
 
-    if (block.task_type === 'TRAKE' && block.frame_ids && block.frame_ids.length > 0) {
-      const entryId = `TRAKE:${videoId}:${block.frame_ids.join(':')}`;
-      if (!seenIds.has(entryId)) {
-        seenIds.add(entryId);
-        entries.push({
-          submission_id: entryId,
-          task_type: 'TRAKE',
-          video_id: videoId,
-          frame_ids: block.frame_ids,
-        });
+    const cleanVid = videoId;
+    const info = fpsMap?.[cleanVid] || fpsMap?.[block.video_id];
+    const frameMin = info?.frame_min ?? 0;
+    const frameMax = info?.frame_max ?? Number.MAX_SAFE_INTEGER;
+
+    if (activeMode === 'TRAKE') {
+      // TRAKE: each variant is 1 submission attempt (line) of N event frame_ids
+      const baseFrames =
+        block.frame_ids && block.frame_ids.length > 0
+          ? block.frame_ids
+          : [block.start_frame];
+      const kCount = Math.max(1, block.k ?? 1);
+      const variants = generateTrakeVariants(baseFrames, kCount, frameMin, frameMax);
+
+      for (const variant of variants) {
+        if (entries.length >= maxSlots) break;
+        const entryId = `TRAKE:${videoId}:${variant.join(':')}`;
+        if (!seenIds.has(entryId)) {
+          seenIds.add(entryId);
+          entries.push({
+            submission_id: entryId,
+            task_type: 'TRAKE',
+            video_id: videoId,
+            frame_ids: variant,
+          });
+        }
       }
       if (entries.length >= maxSlots) break;
       continue;
     }
 
+    // KIS and QA modes:
+    // Expand the [start, end] window by k frames
     const { start, end } = getBlockFrameRange(block, fpsMap);
-    const answer = block.answer || '';
-
-    // Position 1 of the block should be start_frame (anchor), followed by
-    // the remaining forward frames, then any backward 'before' frames, so that
-    // the primary anchor frame stays at the highest ranking prefix (R@1).
     const frameSeq: number[] = [];
-    // 1. Anchor frame first
+    // Anchor frame first (R@1 prioritization), then forward, then backward
     if (block.start_frame >= start && block.start_frame <= end) {
       frameSeq.push(block.start_frame);
     }
-    // 2. Forward frames: start_frame + 1 ... end
     for (let f = block.start_frame + 1; f <= end; f += 1) {
       frameSeq.push(f);
     }
-    // 3. Backward frames: start_frame - 1 down to start
     for (let f = block.start_frame - 1; f >= start; f -= 1) {
       frameSeq.push(f);
     }
 
+    const answer = block.answer || '';
+
     for (const fid of frameSeq) {
       if (entries.length >= maxSlots) break;
       const entryId =
-        block.task_type === 'QA'
+        activeMode === 'QA'
           ? `QA:${videoId}:${fid}:${answer}`
           : `KIS:${videoId}:${fid}`;
 
       if (!seenIds.has(entryId)) {
         seenIds.add(entryId);
-        if (block.task_type === 'QA') {
+        if (activeMode === 'QA') {
           entries.push({
             submission_id: entryId,
             task_type: 'QA',
@@ -138,70 +197,37 @@ export const flattenSubmissionBlocks = (
 };
 
 export const buildSubmissionCsv = (taskType: TaskType, entries: SubmissionEntry[]): string | null => {
-  let rows: Array<Array<string | number>>;
-  if (taskType === 'KIS') {
-    const taskEntries = entries.filter(
-      (entry): entry is Extract<SubmissionEntry, { task_type: 'KIS' }> => entry.task_type === 'KIS'
-    );
-    rows = taskEntries.map((entry) => [sanitizeVideoIdForSubmission(entry.video_id), entry.frame_id]);
-  } else if (taskType === 'QA') {
-    const taskEntries = entries.filter(
-      (entry): entry is Extract<SubmissionEntry, { task_type: 'QA' }> => entry.task_type === 'QA'
-    );
-    rows = taskEntries.map((entry) => [sanitizeVideoIdForSubmission(entry.video_id), entry.frame_id, entry.answer]);
-  } else {
-    const taskEntries = entries.filter(
-      (entry): entry is Extract<SubmissionEntry, { task_type: 'TRAKE' }> => entry.task_type === 'TRAKE'
-    );
-    rows = taskEntries.map((entry) => [sanitizeVideoIdForSubmission(entry.video_id), ...entry.frame_ids]);
+  if (entries.length === 0) return null;
+
+  if (taskType === 'QA') {
+    // QA format: <video_id>,<frame_id>,"<answer>"
+    const lines = entries.map((entry) => {
+      const vid = sanitizeVideoIdForSubmission(entry.video_id);
+      const fid = entry.task_type === 'TRAKE' ? entry.frame_ids[0] : entry.frame_id;
+      const answer = (entry.task_type === 'QA' ? entry.answer : '') || '';
+      const quotedAnswer = `"${answer.replace(/"/g, '""')}"`;
+      return `${escapeCsvCell(vid)},${escapeCsvCell(fid)},${quotedAnswer}`;
+    });
+    return lines.join('\n') || null;
   }
-  if (rows.length === 0) return null;
 
-  // The preliminary-round specification defines every line as one answer;
-  // there is no header row in <video_id>,<frame_id...>[,<answer>] format.
-  return rows.map((row) => row.map(escapeCsvCell).join(',')).join('\n');
-};
+  if (taskType === 'TRAKE') {
+    // TRAKE format: <video_id>,<frame_id_1>,...,<frame_id_n>
+    const lines = entries.map((entry) => {
+      const vid = sanitizeVideoIdForSubmission(entry.video_id);
+      const fids = entry.task_type === 'TRAKE' ? entry.frame_ids : [entry.frame_id];
+      return [vid, ...fids].map(escapeCsvCell).join(',');
+    });
+    return lines.join('\n') || null;
+  }
 
-/**
- * Build a compact human-readable text representation of the submission
- * suitable for copying to clipboard and sharing with teammates for review.
- *
- * Example output:
- *   [KIS] 20 câu trả lời
- *   #1  L27_V004  f3800  ~02:32
- *   #2  L27_V004  f3801  ~02:32
- */
-export const buildShareableText = (
-  taskType: TaskType,
-  entries: SubmissionEntry[],
-  fpsMap?: Record<string, FpsInfo> | null
-): string | null => {
-  const filtered = entries.filter((e) => e.task_type === taskType);
-  if (filtered.length === 0) return null;
-
-  const header = `[${taskType}] ${filtered.length} câu trả lời`;
-  const lines = filtered.map((entry, idx) => {
+  // KIS format: <video_id>,<frame_id>
+  const lines = entries.map((entry) => {
     const vid = sanitizeVideoIdForSubmission(entry.video_id);
-    const num = `#${(idx + 1).toString().padStart(String(filtered.length).length, ' ')}`;
-
-    if (entry.task_type === 'TRAKE') {
-      return `${num}  ${vid}  frames:[${entry.frame_ids.join(',')}]`;
-    }
-
-    const fid = entry.frame_id;
-    const fps = fpsMap?.[vid]?.fps ?? fpsMap?.[entry.video_id]?.fps ?? 25;
-    const sec = fid / fps;
-    const mm = Math.floor(sec / 60).toString().padStart(2, '0');
-    const ss = Math.floor(sec % 60).toString().padStart(2, '0');
-    const time = `~${mm}:${ss}`;
-
-    if (entry.task_type === 'QA') {
-      return `${num}  ${vid}  f${fid}  ${time}  "${entry.answer}"`;
-    }
-    return `${num}  ${vid}  f${fid}  ${time}`;
+    const fid = entry.task_type === 'TRAKE' ? entry.frame_ids[0] : entry.frame_id;
+    return `${escapeCsvCell(vid)},${escapeCsvCell(fid)}`;
   });
-
-  return [header, ...lines].join('\n');
+  return lines.join('\n') || null;
 };
 
 export const downloadCsv = (taskType: TaskType, entries: SubmissionEntry[]): void => {

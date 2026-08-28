@@ -2,10 +2,12 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { SubmissionBlock, SubmissionEntry } from '../../api/types';
 import {
-  buildShareableText,
   buildSubmissionCsv,
   flattenSubmissionBlocks,
+  generateTrakeVariants,
   getBlockFrameRange,
+  parseEventInput,
+  parseFrameIds,
   sanitizeVideoIdForSubmission,
 } from './submissionBlocks';
 import { SubmissionTray } from './SubmissionTray';
@@ -89,16 +91,113 @@ describe('submissionBlocks Utility', () => {
     expect(entries.filter((e) => e.video_id === 'L21_V001')).toHaveLength(20);
   });
 
-  it('builds exact AIC 2026 headerless CSV format', () => {
-    const entries: SubmissionEntry[] = [
-      { submission_id: 'KIS:1', task_type: 'KIS', video_id: 'L01_V001', frame_id: 100 },
-      { submission_id: 'QA:1', task_type: 'QA', video_id: 'L05_V005', frame_id: 888, answer: 'màu xanh, đậm' },
-      { submission_id: 'TRAKE:1', task_type: 'TRAKE', video_id: 'L10_V010', frame_ids: [101, 156, 203, 251] },
+  it('parses event inputs with timestamps and frames', () => {
+    expect(parseEventInput('100', 25)).toBe(100);
+    expect(parseEventInput('00:04', 25)).toBe(100);
+    expect(parseEventInput('02:32', 25)).toBe(3800);
+    expect(parseEventInput('4s', 25)).toBe(100);
+    expect(parseEventInput('invalid', 25)).toBeNull();
+  });
+
+  it('generates TRAKE sequence variants with jitter offsets', () => {
+    const base = [100, 200, 300, 400];
+    const variants = generateTrakeVariants(base, 5, 0, 1000);
+    expect(variants).toHaveLength(5);
+    expect(variants[0]).toEqual([100, 200, 300, 400]); // anchor
+    expect(variants[1]).toEqual([101, 201, 301, 401]); // +1
+    expect(variants[2]).toEqual([99, 199, 299, 399]);   // -1
+    expect(variants[3]).toEqual([102, 202, 302, 402]); // +2
+    expect(variants[4]).toEqual([98, 198, 298, 398]);   // -2
+  });
+
+  it('parses frame id sequences from string', () => {
+    expect(parseFrameIds('101, 156, 203, 251')).toEqual([101, 156, 203, 251]);
+    expect(parseFrameIds('101 156 203 251')).toEqual([101, 156, 203, 251]);
+    expect(parseFrameIds('101,156,203,251')).toEqual([101, 156, 203, 251]);
+    expect(parseFrameIds('101; 156; 203')).toEqual([101, 156, 203]);
+    expect(parseFrameIds('')).toEqual([]);
+  });
+
+  it('flattens blocks in TRAKE mode as 1 slot per block with frame sequence', () => {
+    const blocks: SubmissionBlock[] = [
+      {
+        id: 'b1',
+        task_type: 'TRAKE',
+        video_id: 'L10_V010',
+        start_frame: 101,
+        k: 1,
+        frame_ids: [101, 156, 203, 251],
+      },
+      {
+        id: 'b2',
+        task_type: 'TRAKE',
+        video_id: 'L10_V010',
+        start_frame: 102,
+        k: 1,
+        frame_ids: [102, 157, 204, 252],
+      },
     ];
 
-    expect(buildSubmissionCsv('KIS', entries)).toBe('L01_V001,100');
-    expect(buildSubmissionCsv('QA', entries)).toBe('L05_V005,888,"màu xanh, đậm"');
-    expect(buildSubmissionCsv('TRAKE', entries)).toBe('L10_V010,101,156,203,251');
+    const entries = flattenSubmissionBlocks(blocks, fpsMap, 100, 'TRAKE');
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toEqual({
+      submission_id: 'TRAKE:L10_V010:101:156:203:251',
+      task_type: 'TRAKE',
+      video_id: 'L10_V010',
+      frame_ids: [101, 156, 203, 251],
+    });
+    expect(entries[1]).toEqual({
+      submission_id: 'TRAKE:L10_V010:102:157:204:252',
+      task_type: 'TRAKE',
+      video_id: 'L10_V010',
+      frame_ids: [102, 157, 204, 252],
+    });
+
+    const csv = buildSubmissionCsv('TRAKE', entries);
+    expect(csv).toBe('L10_V010,101,156,203,251\nL10_V010,102,157,204,252');
+  });
+
+  it('flattens blocks in QA mode preserving answer', () => {
+    const blocks: SubmissionBlock[] = [
+      {
+        id: 'b1',
+        task_type: 'KIS',
+        video_id: 'L05_V005',
+        start_frame: 888,
+        k: 2,
+        answer: 'màu xanh',
+      },
+    ];
+
+    const entries = flattenSubmissionBlocks(blocks, fpsMap, 100, 'QA');
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toEqual({
+      submission_id: 'QA:L05_V005:888:màu xanh',
+      task_type: 'QA',
+      video_id: 'L05_V005',
+      frame_id: 888,
+      answer: 'màu xanh',
+    });
+
+    const csv = buildSubmissionCsv('QA', entries);
+    expect(csv).toBe('L05_V005,888,"màu xanh"\nL05_V005,889,"màu xanh"');
+  });
+
+  it('builds exact AIC 2026 headerless CSV format for all 3 tasks', () => {
+    const kisEntries: SubmissionEntry[] = [
+      { submission_id: 'KIS:1', task_type: 'KIS', video_id: 'L01_V001', frame_id: 100 },
+    ];
+    expect(buildSubmissionCsv('KIS', kisEntries)).toBe('L01_V001,100');
+
+    const qaEntries: SubmissionEntry[] = [
+      { submission_id: 'QA:1', task_type: 'QA', video_id: 'L05_V005', frame_id: 888, answer: '5 người' },
+    ];
+    expect(buildSubmissionCsv('QA', qaEntries)).toBe('L05_V005,888,"5 người"');
+
+    const trakeEntries: SubmissionEntry[] = [
+      { submission_id: 'TRAKE:1', task_type: 'TRAKE', video_id: 'L10_V010', frame_ids: [101, 156, 203, 251] },
+    ];
+    expect(buildSubmissionCsv('TRAKE', trakeEntries)).toBe('L10_V010,101,156,203,251');
   });
 
   it('sanitizes L26 split batch suffixes into canonical format', () => {
@@ -106,31 +205,6 @@ describe('submissionBlocks Utility', () => {
     expect(sanitizeVideoIdForSubmission('L26_a_V055')).toBe('L26_V055');
     expect(sanitizeVideoIdForSubmission('L26b_V105')).toBe('L26_V105');
     expect(sanitizeVideoIdForSubmission('L21_V001')).toBe('L21_V001');
-  });
-
-  it('builds shareable text with video, frame, and timestamp', () => {
-    const entries: SubmissionEntry[] = [
-      { submission_id: 'KIS:1', task_type: 'KIS', video_id: 'L27_V004', frame_id: 3800 },
-      { submission_id: 'KIS:2', task_type: 'KIS', video_id: 'L27_V004', frame_id: 3801 },
-    ];
-    const text = buildShareableText('KIS', entries, fpsMap);
-    expect(text).toContain('[KIS] 2 câu trả lời');
-    expect(text).toContain('#1  L27_V004  f3800  ~02:32');
-    expect(text).toContain('#2  L27_V004  f3801  ~02:32');
-  });
-
-  it('builds shareable text for QA with answer', () => {
-    const entries: SubmissionEntry[] = [
-      { submission_id: 'QA:1', task_type: 'QA', video_id: 'L21_V001', frame_id: 900, answer: '5 người' },
-    ];
-    const text = buildShareableText('QA', entries, fpsMap);
-    expect(text).toContain('[QA] 1 câu trả lời');
-    expect(text).toContain('f900');
-    expect(text).toContain('"5 người"');
-  });
-
-  it('returns null for empty entries', () => {
-    expect(buildShareableText('KIS', [], fpsMap)).toBeNull();
   });
 });
 
@@ -323,7 +397,70 @@ describe('SubmissionTray Component', () => {
 
     expect(writeText).toHaveBeenCalledTimes(1);
     const copiedText = writeText.mock.calls[0][0] as string;
-    expect(copiedText).toContain('[KIS]');
-    expect(copiedText).toContain('L27_V004');
+    // Copy produces exact CSV format: video_id,frame_id per line
+    expect(copiedText).toMatch(/^L27_V004,3822\n/);
+    expect(copiedText.split('\n')).toHaveLength(50);
+  });
+
+  it('switches between KIS, QA, and TRAKE tabs and updates card controls', () => {
+    const onUpdateBlock = vi.fn();
+    render(
+      <SubmissionTray
+        isOpen={true}
+        blocks={mockBlocks}
+        submissionList={mockEntries}
+        fpsMap={fpsMap}
+        onUpdateBlock={onUpdateBlock}
+      />
+    );
+
+    // Default is KIS
+    expect(screen.getByText('Tải CSV KIS (50)')).toBeInTheDocument();
+
+    // Switch to QA
+    fireEvent.click(screen.getByText('QA'));
+    expect(screen.getByText('Tải CSV QA (50)')).toBeInTheDocument();
+    expect(screen.getAllByText('Câu trả lời (QA):').length).toBeGreaterThanOrEqual(1);
+
+    // Switch to TRAKE
+    fireEvent.click(screen.getByText('TRAKE'));
+    expect(screen.getByText('Tải CSV TRAKE (50)')).toBeInTheDocument();
+    expect(screen.getAllByText(/Các sự kiện trong chuỗi/).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('allows manual block entry in TRAKE mode with 4 event slots and timestamp input', () => {
+    const onAddBlock = vi.fn();
+    render(
+      <SubmissionTray
+        isOpen={true}
+        blocks={mockBlocks}
+        submissionList={mockEntries}
+        fpsMap={fpsMap}
+        onAddBlock={onAddBlock}
+      />
+    );
+
+    // Switch to TRAKE
+    fireEvent.click(screen.getByText('TRAKE'));
+    fireEvent.click(screen.getByText(/Thêm khối video thủ công/));
+
+    fireEvent.change(screen.getByPlaceholderText(/VD: L10_V010/), { target: { value: 'L10_V010' } });
+    const eventInputs = screen.getAllByPlaceholderText('100 hoặc 00:04');
+    expect(eventInputs).toHaveLength(4);
+
+    // Enter frame and timestamps
+    fireEvent.change(eventInputs[0], { target: { value: '101' } });
+    fireEvent.change(eventInputs[1], { target: { value: '00:06' } }); // 6s * 25fps = 150
+    fireEvent.change(eventInputs[2], { target: { value: '203' } });
+    fireEvent.change(eventInputs[3], { target: { value: '00:10' } }); // 10s * 25fps = 250
+
+    fireEvent.click(screen.getByText('Thêm khối này vào danh sách'));
+    expect(onAddBlock).toHaveBeenCalledWith({
+      task_type: 'TRAKE',
+      video_id: 'L10_V010',
+      start_frame: 101,
+      k: 1,
+      frame_ids: [101, 150, 203, 250],
+    });
   });
 });

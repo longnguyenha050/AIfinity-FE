@@ -20,6 +20,9 @@ export interface ResultsGridProps {
   onAddSubmissionBlock?: (block: Omit<SubmissionBlock, 'id'>) => void;
   taskType?: TaskType;
   qaAnswer?: string;
+  hideScores?: boolean;
+  highlightMetadataMatches?: boolean;
+  hideMissingMetadataImages?: boolean;
 }
 export const ResultsGrid: React.FC<ResultsGridProps> = ({
   candidates,
@@ -36,6 +39,9 @@ export const ResultsGrid: React.FC<ResultsGridProps> = ({
   onAddSubmissionBlock,
   taskType = 'KIS',
   qaAnswer,
+  hideScores = false,
+  highlightMetadataMatches = false,
+  hideMissingMetadataImages = false,
 }) => {
   const activeAccepted = acceptedIds.length > 0 ? acceptedIds : acceptedCandidates;
   const activeRejected = rejectedIds.length > 0 ? rejectedIds : rejectedCandidates;
@@ -78,6 +84,9 @@ export const ResultsGrid: React.FC<ResultsGridProps> = ({
               group={group}
               isSelected={group.videoId === openVideoId || group.videoId === selectedCandidate?.video_id}
               onSelect={setOpenVideoId}
+              hideScores={hideScores}
+              highlightMetadataMatches={highlightMetadataMatches}
+              hideMissingMetadataImages={hideMissingMetadataImages}
             />
           ))}
         </div>
@@ -98,6 +107,9 @@ export const ResultsGrid: React.FC<ResultsGridProps> = ({
           onAddSubmissionBlock={onAddSubmissionBlock}
           taskType={taskType}
           qaAnswer={qaAnswer}
+          hideScores={hideScores}
+          highlightMetadataMatches={highlightMetadataMatches}
+          hideMissingMetadataImages={hideMissingMetadataImages}
         />
       ) : null}
     </div>

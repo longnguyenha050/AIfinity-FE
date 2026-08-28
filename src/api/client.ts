@@ -8,6 +8,7 @@ import {
   QueryTraceResponse,
   WorkflowResult,
   HealthResponse,
+  InspectionMergeResponse,
   VideoRetrievalRequest,
   VideoScopedResult,
 } from "./types";
@@ -117,6 +118,12 @@ export const api = {
   getKeyframeDetail: (videoId: string, frameId: number, keyframeIndex?: number | null): Promise<KeyframeDetail> =>
     request<KeyframeDetail>(`/keyframes/${videoId}/${frameId}${keyframeIndex != null ? `?keyframe_index=${keyframeIndex}` : ''}`),
 
+  getInspectionFrameDetail: (videoId: string, frameId: number, keyframeIndex?: number | null): Promise<KeyframeDetail> => {
+    const params = new URLSearchParams({ allow_video_fallback: 'true' });
+    if (keyframeIndex != null) params.set('keyframe_index', String(keyframeIndex));
+    return request<KeyframeDetail>(`/keyframes/${videoId}/${frameId}?${params}`);
+  },
+
   getKeyframeNeighbors: (
     videoId: string,
     frameId: number,
@@ -128,6 +135,28 @@ export const api = {
       `/keyframes/${videoId}/${frameId}/neighbors?before=${before}&after=${after}${keyframeIndex != null ? `&keyframe_index=${keyframeIndex}` : ''}`
     ),
 
+  // Inspection APIs
+  uploadAndMergeCSVs: async (files: File[]): Promise<InspectionMergeResponse> => {
+    const formData = new FormData();
+    files.forEach(file => formData.append("files", file));
+    const response = await fetch(`${BASE_URL}/inspection/merge`, { method: "POST", body: formData });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({ detail: "Unknown error" }));
+      throw new Error(errorData.detail || `Request failed with status ${response.status}`);
+    }
+    return response.json();
+  },
+
+  uploadDirectCSV: async (file: File): Promise<InspectionMergeResponse> => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const response = await fetch(`${BASE_URL}/inspection/parse`, { method: "POST", body: formData });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({ detail: "Unknown error" }));
+      throw new Error(errorData.detail || `Request failed with status ${response.status}`);
+    }
+    return response.json();
+  },
   // Video-scoped deep retrieval
   retrieveVideoScoped: (
     queryId: string,

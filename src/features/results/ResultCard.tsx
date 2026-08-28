@@ -11,6 +11,9 @@ interface ResultCardProps {
   onRejectCandidate?: (cand: Candidate) => void;
   status?: 'accepted' | 'rejected' | 'none';
   isDebugMode?: boolean;
+  hideScores?: boolean;
+  highlightMetadataMatches?: boolean;
+  hideMissingMetadataImages?: boolean;
 }
 
 const formatTime = (seconds?: number | null) => {
@@ -70,6 +73,9 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
   onRejectCandidate,
   status = 'none',
   isDebugMode = false,
+  hideScores = false,
+  highlightMetadataMatches = false,
+  hideMissingMetadataImages = false,
 }) => {
   const [imageState, setImageState] = useState<'loading' | 'loaded' | 'error'>('loading');
   const imageRef = useRef<HTMLImageElement>(null);
@@ -91,6 +97,10 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
   const isPriority = candidate.rank <= 4;
   const statusBadge = getStatusBadge(candidate);
   const sourceLabel = getSourceBadgeLabel(candidate);
+  const isExactMetadataMatch =
+    highlightMetadataMatches && candidate.metadata?.exact_metadata_match === true;
+  const shouldHideImage =
+    hideMissingMetadataImages && candidate.metadata?.exact_metadata_match === false;
 
   useEffect(() => {
     setImageState('loading');
@@ -119,6 +129,8 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
       className={`group relative cursor-pointer overflow-hidden rounded-xl border bg-white transition-[border-color,box-shadow,opacity] duration-200 [content-visibility:auto] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
         isSelected
           ? 'border-blue-600 ring-2 ring-blue-600 ring-offset-1 shadow-md'
+          : isExactMetadataMatch
+            ? 'border-emerald-500 bg-emerald-50/40 ring-2 ring-emerald-200 shadow-sm'
           : status === 'accepted'
             ? 'border-emerald-500 bg-emerald-50/20'
             : status === 'rejected'
@@ -166,21 +178,31 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
       </div>
 
       <div className="relative aspect-video overflow-hidden bg-slate-100">
-        {imageState === 'loading' && (
+        {isExactMetadataMatch && (
+          <span className="absolute left-2.5 top-2.5 z-10 rounded-md border border-emerald-200 bg-emerald-600 px-2 py-1 text-[9px] font-semibold text-white shadow-sm">
+            Có trong database
+          </span>
+        )}
+        {shouldHideImage ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-500">
+            <ImageOff className="h-6 w-6 text-slate-400" />
+            <span className="text-[10px] font-medium">Không có ảnh trong database</span>
+          </div>
+        ) : imageState === 'loading' && (
           <div className="absolute inset-0 flex items-center justify-center text-slate-400">
             <LoaderCircle className="h-5 w-5 animate-spin" />
             <span className="sr-only">Đang tải frame…</span>
           </div>
         )}
 
-        {imageState === 'error' && (
+        {!shouldHideImage && imageState === 'error' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-slate-400">
             <ImageOff className="h-5 w-5" />
             <span className="text-[10px]">Không tải được frame</span>
           </div>
         )}
 
-        {imageState !== 'error' && (
+        {!shouldHideImage && imageState !== 'error' && (
           <img
             ref={imageRef}
             src={exactImageUrl}
@@ -218,12 +240,12 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
               Frame {candidate.frame_id} <span className="px-1 text-slate-300">•</span> {formatTime(candidate.timestamp)}
             </p>
           </div>
-          <span className="shrink-0 text-right">
+          {!hideScores && <span className="shrink-0 text-right">
             <span className="block text-[9px] font-medium uppercase tracking-wide text-slate-400">{primaryScoreLabel}</span>
             <span className="font-mono text-lg font-bold leading-5 text-slate-900">
               {(primaryScore * 100).toFixed(0)}%
             </span>
-          </span>
+          </span>}
         </div>
 
         {candidate.metadata?.matched_events && candidate.metadata.matched_events.length > 0 && (
@@ -240,7 +262,7 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px]">
+        {!hideScores && <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px]">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-slate-500">
             {hasRrfScore && (
               <span title="Raw Reciprocal Rank Fusion score">
@@ -273,7 +295,7 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
           >
             {sourceLabel}
           </span>
-        </div>
+        </div>}
 
         {isDebugMode && candidate.source_ranks && (
           <div className="flex flex-wrap gap-1 border-t border-slate-100 pt-1 font-mono text-[10px] text-slate-500">

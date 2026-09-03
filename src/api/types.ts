@@ -247,7 +247,7 @@ export interface TRAKESequence {
   video_id: string;
   frame_ids: number[];
   score: number;
-  source: "dp" | "dp_alt" | "hedge" | "vote" | "lineup" | "refine";
+  source: "dp" | "dp_alt" | "hedge" | "vote" | "lineup" | "refine" | "judge";
   event_coverage: number;
   validation_score?: number | null;
 }

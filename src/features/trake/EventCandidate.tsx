@@ -24,16 +24,21 @@ export const EventCandidate: React.FC<EventCandidateProps> = ({
   onAddToSubmission,
 }) => {
   const [imageFailed, setImageFailed] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
   const timestampStr = candidate?.metadata?.timestamp_available !== false && candidate?.timestamp != null
     ? `${Math.floor(candidate.timestamp / 60).toString().padStart(2, '0')}:${(candidate.timestamp % 60).toFixed(2).padStart(5, '0')}`
     : `Frame ${frameId}`;
   const candidateImageUrl = candidate?.thumbnail_url || candidate?.image_path;
+  // A refined/hedged TRAKE frame is deliberately NOT an indexed keyframe -- that
+  // off-grid precision is the point -- so it has no keyframe_index and the local
+  // pack cannot hold it. The image route now serves those frames from the source
+  // video (extraction cache -> yt-dlp), so always ask: only the response can say
+  // whether pixels exist. Skipping the request here made every refined frame
+  // render as a placeholder, which is exactly the review the operator needs.
   const exactKeyframe = candidate?.metadata?.exact_keyframe !== false;
   const imageUrl = candidateImageUrl
     ? candidateImageUrl
-    : exactKeyframe
-      ? getKeyframeImageUrl(videoId, frameId, candidate?.metadata?.keyframe_index)
-      : null;
+    : getKeyframeImageUrl(videoId, frameId, candidate?.metadata?.keyframe_index);
 
   return (
     <div
@@ -64,24 +69,51 @@ export const EventCandidate: React.FC<EventCandidateProps> = ({
       </div>
 
       <div className="relative aspect-video bg-slate-900 rounded overflow-hidden flex items-center justify-center group">
-        {!imageUrl ? (
+        {imageFailed ? (
           <div className="flex flex-col items-center gap-1 px-3 text-center text-slate-400">
             <Film className="h-6 w-6" />
-            <span className="text-xs">Frame video, không phải keyframe trong database</span>
+            <span className="text-xs">
+              {exactKeyframe
+                ? 'Không tải được keyframe'
+                : 'Không trích xuất được frame (nguồn video không khả dụng)'}
+            </span>
           </div>
-        ) : imageFailed ? (
-          <span className="text-xs text-slate-400">Không tải được keyframe</span>
         ) : (
-          <img
-            src={withFreshKeyframeImageUrl(imageUrl)}
-            alt={`Event ${eventIndex + 1}, frame ${frameId}`}
-            width={320}
-            height={180}
-            loading="lazy"
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-            onError={() => setImageFailed(true)}
-          />
+          <>
+            {/* Extracting an off-grid frame from the source video takes seconds;
+                without this the tile is indistinguishable from a broken one. */}
+            {!imageLoaded && (
+              <span className="absolute text-xs text-slate-400 animate-pulse">
+                {exactKeyframe ? 'Đang tải…' : 'Đang trích xuất frame…'}
+              </span>
+            )}
+            <img
+              src={withFreshKeyframeImageUrl(imageUrl)}
+              alt={`Event ${eventIndex + 1}, frame ${frameId}`}
+              width={320}
+              height={180}
+              loading="lazy"
+              className={`w-full h-full object-cover group-hover:scale-105 transition-transform duration-200 ${
+                imageLoaded ? '' : 'opacity-0'
+              }`}
+              onLoad={() => setImageLoaded(true)}
+              onError={() => setImageFailed(true)}
+            />
+          </>
         )}
+        {/* An off-grid frame has no keyframe file of its own: the backend serves
+            the true frame when the source video is reachable, otherwise the
+            nearest indexed keyframe (up to ~1s away). Say so, or an operator
+            can read a substituted image as proof the pipeline hit the instant. */}
+        {!exactKeyframe && imageLoaded && !imageFailed && (
+          <span
+            className="absolute top-1 left-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/90 text-white"
+            title="Frame gốc từ video — ảnh có thể là keyframe gần nhất, không phải đúng khung hình này"
+          >
+            ~ frame gốc
+          </span>
+        )}
+
         <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
           {onAddToSubmission && (
             <Button

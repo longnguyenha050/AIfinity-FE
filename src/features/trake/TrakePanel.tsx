@@ -1,12 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { TRAKEResult, Candidate, FpsMap } from '../../api/types';
+import React, { useEffect, useMemo, useState } from 'react';
+import { TRAKEResult, TRAKESequence, Candidate, FpsMap } from '../../api/types';
 import { api } from '../../api/client';
 import { Panel } from '../../components/Panel';
 import { Badge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { EventTimeline } from './EventTimeline';
 import { EventCandidate } from './EventCandidate';
-import { Layers, Plus, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Layers, Plus, CheckCircle2, AlertCircle, ArrowUp } from 'lucide-react';
 
 interface TrakePanelProps {
   result: TRAKEResult;
@@ -15,6 +15,10 @@ interface TrakePanelProps {
   onSelectCandidate?: (candidate: Candidate) => void;
   onAddSequenceToSubmission?: (result: TRAKEResult) => void;
 }
+
+// Rows built from indexed keyframes; anything else (refine/judge/hedge) sits
+// between keyframes and is served from the source video or its nearest frame.
+const EXACT_KEYFRAME_SOURCES = new Set(['dp', 'dp_alt', 'lineup', 'vote']);
 
 export const TrakePanel: React.FC<TrakePanelProps> = ({
   result,
@@ -25,30 +29,47 @@ export const TrakePanel: React.FC<TrakePanelProps> = ({
 }) => {
   const [selectedEventIndex, setSelectedEventIndex] = useState(0);
   const [resolvedCandidates, setResolvedCandidates] = useState<Record<number, Candidate>>({});
-  const topSequence = result.sequences?.find(
-    (sequence) => sequence.video_id === result.video_id
-      && sequence.frame_ids.length === result.frame_ids.length
-      && sequence.frame_ids.every((frameId, index) => frameId === result.frame_ids[index])
-  );
-  const trakeFrameSource = topSequence?.source ?? 'unknown';
-  const trakeFps = fpsMap?.[result.video_id]?.fps ?? 25;
+  // Which ranked row the timeline and event cards show. The solver's top-1
+  // is only its best guess: the true video often sits at rank 2-5, so the
+  // operator must be able to inspect every row's frames, not just the first.
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const sequences = useMemo(() => result.sequences ?? [], [result]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+    setSelectedEventIndex(0);
+  }, [result]);
+
+  const viewed: TRAKESequence = useMemo(() => (
+    sequences[activeIndex] ?? {
+      video_id: result.video_id,
+      frame_ids: result.frame_ids,
+      score: 0,
+      source: 'vote',
+      event_coverage: 0,
+    }
+  ), [sequences, activeIndex, result]);
+  const viewedRank = sequences.length > 0 ? activeIndex + 1 : 1;
+  const trakeFps = fpsMap?.[viewed.video_id]?.fps ?? 25;
+  const exactKeyframe = EXACT_KEYFRAME_SOURCES.has(viewed.source);
 
   useEffect(() => {
     let cancelled = false;
     setResolvedCandidates({});
-    void Promise.all(result.frame_ids.map(async (frameId, index) => {
+    void Promise.all(viewed.frame_ids.map(async (frameId, index) => {
       const existing = candidates.find(
-        (candidate) => candidate.video_id === result.video_id && candidate.frame_id === frameId
+        (candidate) => candidate.video_id === viewed.video_id && candidate.frame_id === frameId
       );
       if (existing?.metadata?.keyframe_index != null) return existing;
       try {
-        const detail = await api.getKeyframeDetail(result.video_id, frameId);
+        const detail = await api.getKeyframeDetail(viewed.video_id, frameId);
         if (detail.keyframe_index == null || detail.metadata?.exact_metadata_match === false) return null;
         return {
           ...(existing ?? {
-            candidate_id: `${result.video_id}_${frameId}`,
+            candidate_id: `${viewed.video_id}_${frameId}`,
             keyframe_id: detail.keyframe_id,
-            video_id: result.video_id,
+            video_id: viewed.video_id,
             frame_id: frameId,
             score: 0,
             rank: index + 1,
@@ -77,18 +98,18 @@ export const TrakePanel: React.FC<TrakePanelProps> = ({
       ));
     });
     return () => { cancelled = true; };
-  }, [candidates, result.frame_ids, result.video_id]);
+  }, [candidates, viewed]);
 
   // Generate candidates for frame_ids if matching ones are missing
-  const frameCandidates: Candidate[] = result.frame_ids.map((fid, idx) => {
+  const frameCandidates: Candidate[] = viewed.frame_ids.map((fid, idx) => {
     const resolved = resolvedCandidates[fid];
     if (resolved) return resolved;
-    const existing = candidates.find((c) => c.video_id === result.video_id && c.frame_id === fid);
+    const existing = candidates.find((c) => c.video_id === viewed.video_id && c.frame_id === fid);
     if (existing?.metadata?.keyframe_index != null) return existing;
     return {
-      candidate_id: `${result.video_id}_${fid}`,
-      keyframe_id: `${result.video_id}/${fid.toString().padStart(4, '0')}`,
-      video_id: result.video_id,
+      candidate_id: `${viewed.video_id}_${fid}`,
+      keyframe_id: `${viewed.video_id}/${fid.toString().padStart(4, '0')}`,
+      video_id: viewed.video_id,
       frame_id: fid,
       timestamp: fid / trakeFps,
       score: 0,
@@ -100,19 +121,14 @@ export const TrakePanel: React.FC<TrakePanelProps> = ({
         score_available: false,
         timestamp_available: true,
         fps: trakeFps,
-        trake_frame_source: trakeFrameSource,
-        exact_keyframe: false,
+        trake_frame_source: viewed.source,
+        exact_keyframe: exactKeyframe,
       },
     };
   });
 
-  const handleAddAllToSubmission = () => {
-    onAddSequenceToSubmission?.(result);
-  };
-
   // Ranked alternates from the v2 solver (best-in-top-k scoring makes every
   // extra distinct row free expected value).
-  const sequences = result.sequences ?? [];
   const handleAddSequence = (seq: { video_id: string; frame_ids: number[] }) => {
     onAddSequenceToSubmission?.({
       ...result,
@@ -120,13 +136,14 @@ export const TrakePanel: React.FC<TrakePanelProps> = ({
       frame_ids: seq.frame_ids,
     });
   };
+  const handleAddViewed = () => handleAddSequence(viewed);
   const handleAddTopSequences = (count: number) => {
     sequences.slice(0, count).forEach(handleAddSequence);
   };
 
   const sourceBadgeVariant = (source: string): 'purple' | 'blue' | 'amber' | 'slate' => {
-    if (source === 'dp') return 'purple';
-    if (source === 'dp_alt') return 'blue';
+    if (source === 'dp' || source === 'refine') return 'purple';
+    if (source === 'dp_alt' || source === 'judge') return 'blue';
     if (source === 'hedge') return 'amber';
     return 'slate';
   };
@@ -142,9 +159,9 @@ export const TrakePanel: React.FC<TrakePanelProps> = ({
       }
       action={
         <div className="flex items-center gap-2">
-          <Button size="xs" variant="primary" onClick={handleAddAllToSubmission} disabled={result.frame_ids.length === 0}>
+          <Button size="xs" variant="primary" onClick={handleAddViewed} disabled={viewed.frame_ids.length === 0}>
             <Plus className="w-3.5 h-3.5 mr-1" />
-            Thêm Tất Cả Vào Nộp Bài ({result.frame_ids.length})
+            Thêm Phương Án #{viewedRank} Vào Nộp Bài ({viewed.frame_ids.length})
           </Button>
         </div>
       }
@@ -154,21 +171,30 @@ export const TrakePanel: React.FC<TrakePanelProps> = ({
         <div className="p-3 bg-purple-50/50 border border-purple-100 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 font-mono">
             <span className="text-slate-500 font-sans">Video ID:</span>
-            <span className="font-semibold text-purple-900 bg-purple-100 px-2 py-0.5 rounded">
-              {result.video_id}
+            <span className="font-semibold text-purple-900 bg-purple-100 px-2 py-0.5 rounded" data-testid="trake-viewed-video">
+              {viewed.video_id}
             </span>
+            <Badge variant={sourceBadgeVariant(viewed.source)} size="sm">
+              #{viewedRank} · {viewed.source}
+            </Badge>
+            {activeIndex > 0 && (
+              <Button size="xs" variant="ghost" onClick={() => setActiveIndex(0)}>
+                <ArrowUp className="w-3 h-3 mr-1" />
+                Về top 1
+              </Button>
+            )}
           </div>
-          <div className={`flex items-center gap-2 ${result.frame_ids.length > 0 ? 'text-purple-800' : 'text-amber-700'}`}>
-            {result.frame_ids.length > 0 ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <AlertCircle className="h-4 w-4" />}
-            <span>{result.frame_ids.length > 0 ? `Phát hiện chuỗi ${result.frame_ids.length} sự kiện theo thời gian` : 'Không tìm thấy chuỗi sự kiện phù hợp'}</span>
+          <div className={`flex items-center gap-2 ${viewed.frame_ids.length > 0 ? 'text-purple-800' : 'text-amber-700'}`}>
+            {viewed.frame_ids.length > 0 ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <AlertCircle className="h-4 w-4" />}
+            <span>{viewed.frame_ids.length > 0 ? `Phát hiện chuỗi ${viewed.frame_ids.length} sự kiện theo thời gian` : 'Không tìm thấy chuỗi sự kiện phù hợp'}</span>
           </div>
         </div>
 
-        {result.frame_ids.length > 0 ? <>
+        {viewed.frame_ids.length > 0 ? <>
           {/* Timeline Visualization */}
           <EventTimeline
-          frameIds={result.frame_ids}
-          videoId={result.video_id}
+          frameIds={viewed.frame_ids}
+          videoId={viewed.video_id}
           candidates={frameCandidates}
           activeIndex={selectedEventIndex}
           onSelectEvent={(idx) => setSelectedEventIndex(idx)}
@@ -176,14 +202,14 @@ export const TrakePanel: React.FC<TrakePanelProps> = ({
 
         {/* Event Cards Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          {result.frame_ids.map((frameId, idx) => {
+          {viewed.frame_ids.map((frameId, idx) => {
             const cand = frameCandidates[idx];
             return (
               <EventCandidate
-                key={`${frameId}-${idx}`}
+                key={`${viewed.video_id}-${frameId}-${idx}`}
                 eventIndex={idx}
                 frameId={frameId}
-                videoId={result.video_id}
+                videoId={viewed.video_id}
                 candidate={cand}
                 isSelected={idx === selectedEventIndex}
                 onSelect={() => {
@@ -197,12 +223,12 @@ export const TrakePanel: React.FC<TrakePanelProps> = ({
           </div>
         </> : null}
 
-        {/* Ranked answer sequences (TRAKE v2) */}
+        {/* Ranked answer sequences (TRAKE v2) — click a row to inspect it */}
         {sequences.length > 0 && (
           <div className="border border-slate-200 rounded-lg overflow-hidden">
             <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-slate-200">
               <div className="text-xs font-semibold text-slate-600">
-                Danh Sách Xếp Hạng ({sequences.length} phương án)
+                Danh Sách Xếp Hạng ({sequences.length} phương án) — bấm một dòng để xem khung hình
               </div>
               <div className="flex items-center gap-1.5">
                 <Button size="xs" variant="secondary" onClick={() => handleAddTopSequences(20)}>
@@ -215,39 +241,66 @@ export const TrakePanel: React.FC<TrakePanelProps> = ({
                 </Button>
               </div>
             </div>
-            <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
-              {sequences.map((seq, idx) => (
-                <div
-                  key={`${seq.video_id}-${seq.frame_ids.join('-')}`}
-                  className="flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-slate-50"
-                >
-                  <span className="w-8 text-right font-mono text-slate-400">#{idx + 1}</span>
-                  <span className="font-mono font-semibold text-purple-900">{seq.video_id}</span>
-                  <span className="font-mono text-slate-600 truncate flex-1">
-                    {seq.frame_ids.join(', ')}
-                  </span>
-                  <Badge variant={sourceBadgeVariant(seq.source)} size="sm">
-                    {seq.source}
-                  </Badge>
-                  <span
-                    className="font-mono text-slate-400"
-                    title="Số sự kiện tìm thấy video này (bằng chứng đa sự kiện)"
+            <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+              {sequences.map((seq, idx) => {
+                const isActive = idx === activeIndex;
+                return (
+                  <div
+                    key={`${seq.video_id}-${seq.frame_ids.join('-')}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isActive}
+                    aria-label={`Xem phương án #${idx + 1}: ${seq.video_id}`}
+                    onClick={() => setActiveIndex(idx)}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return;
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setActiveIndex(idx);
+                      }
+                    }}
+                    className={`flex items-center gap-2 px-3 py-1.5 text-xs cursor-pointer border-l-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
+                      isActive
+                        ? 'bg-purple-50 border-purple-500'
+                        : 'border-transparent hover:bg-slate-50'
+                    }`}
                   >
-                    {seq.event_coverage}ev
-                  </span>
-                  {seq.validation_score != null && (
-                    <span
-                      className="font-mono text-emerald-600"
-                      title="Điểm LLM xác thực chuỗi (0-10)"
-                    >
-                      ✓{seq.validation_score.toFixed(1)}
+                    <span className={`w-8 text-right font-mono ${isActive ? 'text-purple-700 font-semibold' : 'text-slate-400'}`}>#{idx + 1}</span>
+                    <span className="font-mono font-semibold text-purple-900">{seq.video_id}</span>
+                    <span className="font-mono text-slate-600 truncate flex-1">
+                      {seq.frame_ids.join(', ')}
                     </span>
-                  )}
-                  <Button size="xs" variant="ghost" onClick={() => handleAddSequence(seq)}>
-                    <Plus className="w-3 h-3" />
-                  </Button>
-                </div>
-              ))}
+                    <Badge variant={sourceBadgeVariant(seq.source)} size="sm">
+                      {seq.source}
+                    </Badge>
+                    <span
+                      className="font-mono text-slate-400"
+                      title="Số sự kiện tìm thấy video này (bằng chứng đa sự kiện)"
+                    >
+                      {seq.event_coverage}ev
+                    </span>
+                    {seq.validation_score != null && (
+                      <span
+                        className="font-mono text-emerald-600"
+                        title="Điểm LLM xác thực chuỗi (0-10)"
+                      >
+                        ✓{seq.validation_score.toFixed(1)}
+                      </span>
+                    )}
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      aria-label={`Thêm phương án #${idx + 1} vào nộp bài`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleAddSequence(seq);
+                      }}
+                    >
+                      <Plus className="w-3 h-3" />
+                    </Button>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

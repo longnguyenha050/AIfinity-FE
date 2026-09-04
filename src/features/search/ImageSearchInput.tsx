@@ -64,6 +64,35 @@ export const ImageSearchInput: React.FC<ImageSearchInputProps> = ({
     setFile(selectedFile);
   }, []);
 
+  const handlePaste = useCallback((event: ClipboardEvent) => {
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+
+    const itemImages = Array.from(clipboard.items)
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter((item): item is File => item !== null);
+    const pastedImages = itemImages.length > 0
+      ? itemImages
+      : Array.from(clipboard.files).filter((item) => item.type.startsWith('image/'));
+
+    // Ignore ordinary text paste so this global listener does not interfere
+    // with other inputs while image-search mode is visible.
+    if (pastedImages.length === 0) return;
+    event.preventDefault();
+
+    if (pastedImages.length > 1) {
+      setError('Chỉ được dán 1 ảnh để tìm kiếm.');
+      return;
+    }
+    handleValidateAndSetFile(pastedImages[0]);
+  }, [handleValidateAndSetFile]);
+
+  useEffect(() => {
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [handlePaste]);
+
   const handleDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
@@ -158,7 +187,7 @@ export const ImageSearchInput: React.FC<ImageSearchInputProps> = ({
             <Upload className="h-6 w-6" />
           </div>
           <p className="mt-3 text-sm font-semibold text-slate-700">
-            Kéo và thả ảnh vào đây, hoặc <span className="text-blue-600 underline">duyệt từ máy</span>
+            Kéo và thả ảnh vào đây, dán bằng <kbd className="rounded border border-slate-300 bg-white px-1 py-0.5 font-mono text-[11px]">Ctrl+V</kbd>, hoặc <span className="text-blue-600 underline">duyệt từ máy</span>
           </p>
           <p className="mt-1 text-xs text-slate-500">
             Hỗ trợ định dạng JPEG, PNG, WebP (Tối đa 10 MB)

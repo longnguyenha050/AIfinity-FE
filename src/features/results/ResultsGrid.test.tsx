@@ -87,4 +87,48 @@ describe('ResultsGrid', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('skips the frames dialog when inspection has no database frames', () => {
+    const unavailable = {
+      ...makeCandidate('missing', 'L03_V003', 625, 25, 1),
+      metadata: { exact_metadata_match: false },
+    };
+    const onSelectCandidate = vi.fn();
+
+    render(
+      <ResultsGrid
+        candidates={[unavailable]}
+        selectedCandidate={null}
+        onSelectCandidate={onSelectCandidate}
+        highlightMetadataMatches
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /video L03_V003/i }));
+
+    expect(onSelectCandidate).toHaveBeenCalledWith(unavailable);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('also skips the frames dialog when inspection has database frames', () => {
+    const available = {
+      ...makeCandidate('available', 'L04_V004', 750, 30, 1),
+      metadata: { exact_metadata_match: true },
+    };
+    const onSelectCandidate = vi.fn();
+
+    render(
+      <ResultsGrid
+        candidates={[available]}
+        selectedCandidate={null}
+        onSelectCandidate={onSelectCandidate}
+        highlightMetadataMatches
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /video L04_V004/i }));
+
+    expect(onSelectCandidate).toHaveBeenCalledWith(available);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 });

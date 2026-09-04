@@ -35,6 +35,21 @@ describe('ImageSearchInput Component', () => {
     expect(screen.getByRole('button', { name: /Tìm bằng ảnh/i })).toBeInTheDocument();
   });
 
+  it('accepts an image pasted from the clipboard', () => {
+    const file = new File(['clipboard-image'], 'clipboard.png', { type: 'image/png' });
+    render(<ImageSearchInput onSearch={vi.fn()} isLoading={false} />);
+
+    fireEvent.paste(window, {
+      clipboardData: {
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+        files: [file],
+      },
+    });
+
+    expect(screen.getByText('clipboard.png')).toBeInTheDocument();
+    expect(screen.getByText('PNG')).toBeInTheDocument();
+  });
+
   it('shows error when selecting unsupported file type', () => {
     const file = new File(['fake-pdf'], 'document.pdf', { type: 'application/pdf' });
     render(<ImageSearchInput onSearch={vi.fn()} isLoading={false} />);

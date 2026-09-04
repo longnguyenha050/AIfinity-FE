@@ -83,7 +83,17 @@ export const ResultsGrid: React.FC<ResultsGridProps> = ({
               key={group.videoId}
               group={group}
               isSelected={group.videoId === openVideoId || group.videoId === selectedCandidate?.video_id}
-              onSelect={setOpenVideoId}
+              onSelect={() => {
+                // Inspection uses metadata highlighting and should open the
+                // representative frame directly, without the query-results
+                // video/frame intermediate dialog.
+                if (highlightMetadataMatches) {
+                  closeVideoDialog();
+                  onSelectCandidate(group.primaryFrame);
+                  return;
+                }
+                setOpenVideoId(group.videoId);
+              }}
               hideScores={hideScores}
               highlightMetadataMatches={highlightMetadataMatches}
               hideMissingMetadataImages={hideMissingMetadataImages}

@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
-import { X } from 'lucide-react';
-import type { Candidate, FpsMap, KeyframeDetail } from '../../api/types';
-import { api } from '../../api/client';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Clock3, X } from 'lucide-react';
+import type { Candidate, FpsMap, KeyframeDetail, LibraryFrame, SubmissionBlock, TaskType } from '../../api/types';
+import { api, getKeyframeImageUrl, withFreshKeyframeImageUrl } from '../../api/client';
 import { Button } from '../../components/Button';
 import { ResultsGrid } from '../results/ResultsGrid';
 import { getYouTubeThumbnailUrl, getYouTubeVideoId } from '../../utils/youtube';
@@ -14,6 +14,24 @@ interface FrameReference {
 
 const isHeader = (values: string[]) =>
   values.some((value) => /^(video_id|frame_id|keyframe_index|rank|folder_id)$/i.test(value));
+
+export const resolveInspectionVideoId = (videoId: string): string => {
+  const match = /^L26_V(\d{3})$/i.exec(videoId.trim());
+  if (!match) return videoId.trim();
+
+  const videoNumber = Number(match[1]);
+  if (videoNumber < 1 || videoNumber > 499) return videoId.trim();
+  const split = videoNumber < 100
+    ? 'a'
+    : videoNumber < 200
+      ? 'b'
+      : videoNumber < 300
+        ? 'c'
+        : videoNumber < 400
+          ? 'd'
+          : 'e';
+  return `L26${split}_V${match[1]}`;
+};
 
 export function parseFrameReferences(input: string): FrameReference[] {
   const lines = input.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -38,12 +56,16 @@ export function parseFrameReferences(input: string): FrameReference[] {
       // Merged inspection CSV: rank,folder_id,video_id,frame_id,...
       [,, videoId, frameValue] = row;
     } else {
-      [videoId, frameValue, keyframeValue] = row;
+      // Headerless submission output can contain extra columns such as an
+      // answer or k value. Its contract is still video_id,frame_id; only a
+      // named keyframe_index column may supply the image ordinal.
+      [videoId, frameValue] = row;
     }
 
     const frameId = Number(frameValue);
     const keyframeIndex = keyframeValue ? Number(keyframeValue) : undefined;
     if (!videoId || !Number.isInteger(frameId) || frameId < 0) continue;
+    videoId = resolveInspectionVideoId(videoId);
 
     const key = `${videoId}:${frameId}`;
     if (seen.has(key)) continue;
@@ -58,10 +80,28 @@ export function parseFrameReferences(input: string): FrameReference[] {
   return references;
 }
 
+export const resolveFrameTimestamp = (
+  timestamp: number | null | undefined,
+  frameId: number,
+  fps: number,
+) => typeof timestamp === 'number' && Number.isFinite(timestamp)
+  ? timestamp
+  : frameId / fps;
+
+const resolveInspectionFps = (fpsMap: FpsMap, videoId: string): number => {
+  const canonicalVideoId = videoId.replace(/^L26[a-e]_V/i, 'L26_V');
+  return fpsMap[videoId]?.fps ?? fpsMap[canonicalVideoId]?.fps ?? 25;
+};
+
 const toCandidate = (detail: KeyframeDetail, rank: number, fpsMap: FpsMap): Candidate => {
   const exactMatch = detail.metadata.exact_metadata_match !== false;
-  const fps = fpsMap[detail.video_id]?.fps ?? 25;
-  const timestamp = exactMatch ? detail.timestamp : detail.frame_id / fps;
+  const fps = resolveInspectionFps(fpsMap, detail.video_id);
+  // pts_time is the timestamp attached to this exact keyframe in the index.
+  // frame_id / fps is only an estimate and can drift for variable-frame-rate
+  // videos, so keep it strictly as a fallback for incomplete metadata.
+  const timestamp = exactMatch
+    ? resolveFrameTimestamp(detail.timestamp, detail.frame_id, fps)
+    : detail.frame_id / fps;
   const youtubeThumbnail = getYouTubeThumbnailUrl(detail.watch_url);
 
   return ({
@@ -92,7 +132,7 @@ const toUnavailableCandidate = (
   fpsMap: FpsMap,
   reason: unknown,
 ): Candidate => {
-  const fps = fpsMap[reference.videoId]?.fps ?? 25;
+  const fps = resolveInspectionFps(fpsMap, reference.videoId);
   return {
     candidate_id: `inspection_${reference.videoId}_${reference.frameId}`,
     keyframe_id: `${reference.videoId}/${reference.frameId}`,
@@ -113,17 +153,156 @@ const toUnavailableCandidate = (
   };
 };
 
+const formatTimestamp = (seconds: number) => {
+  const safeSeconds = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  const minutes = Math.floor(safeSeconds / 60);
+  const remainder = Math.floor(safeSeconds % 60);
+  return `${minutes.toString().padStart(2, '0')}:${remainder.toString().padStart(2, '0')}`;
+};
+
+function InspectionFramesRail({ candidate, onSelect }: {
+  candidate: Candidate;
+  onSelect: (candidate: Candidate) => void;
+}) {
+  const [frames, setFrames] = useState<LibraryFrame[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [hasError, setHasError] = useState(false);
+  const selectedRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    setIsLoading(true);
+    setHasError(false);
+    setFrames([]);
+    const loadAllFrames = async () => {
+      const firstPage = await api.getLibraryVideo(candidate.video_id, 1, 100);
+      const remainingPages = await Promise.all(
+        Array.from(
+          { length: Math.max(0, firstPage.total_pages - 1) },
+          (_, index) => api.getLibraryVideo(candidate.video_id, index + 2, 100),
+        ),
+      );
+      const uniqueFrames = new Map<number, LibraryFrame>();
+      [firstPage, ...remainingPages]
+        .flatMap((page) => page.frames)
+        .forEach((frame) => {
+          const existing = uniqueFrames.get(frame.frame_id);
+          // Prefer the complete record. This prevents duplicate ES documents
+          // from pairing a frame timestamp with a missing/wrong image ordinal.
+          if (!existing || (existing.keyframe_index == null && frame.keyframe_index != null)) {
+            uniqueFrames.set(frame.frame_id, frame);
+          }
+        });
+      return [...uniqueFrames.values()].sort((a, b) => a.frame_id - b.frame_id);
+    };
+    loadAllFrames()
+      .then((response) => { if (active) setFrames(response); })
+      .catch(() => {
+        if (active) {
+          setFrames([]);
+          setHasError(true);
+        }
+      })
+      .finally(() => { if (active) setIsLoading(false); });
+    return () => { active = false; };
+  }, [candidate.video_id]);
+
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  }, [frames, candidate.frame_id]);
+
+  const selectFrame = (detail: LibraryFrame) => {
+    const fps = typeof candidate.metadata?.fps === 'number' && candidate.metadata.fps > 0
+      ? candidate.metadata.fps
+      : 25;
+    const timestamp = resolveFrameTimestamp(detail.timestamp, detail.frame_id, fps);
+    onSelect({
+      ...candidate,
+      candidate_id: `inspection_${candidate.video_id}_${detail.frame_id}`,
+      keyframe_id: `${candidate.video_id}/${detail.frame_id}`,
+      video_id: candidate.video_id,
+      frame_id: detail.frame_id,
+      timestamp,
+      image_path: detail.image_url,
+      thumbnail_url: detail.image_url,
+      metadata: {
+        ...detail.metadata,
+        watch_url: detail.watch_url ?? candidate.metadata?.watch_url,
+        keyframe_index: detail.keyframe_index,
+        exact_metadata_match: true,
+        score_available: false,
+        fps: candidate.metadata?.fps,
+      },
+    });
+  };
+
+  return (
+    <aside className="flex min-h-0 flex-col rounded-xl border border-slate-200 bg-slate-50" aria-label={`Các frame có sẵn của ${candidate.video_id}`}>
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5">
+        <div>
+          <h3 className="text-xs font-semibold text-slate-900">Các frame có sẵn</h3>
+          <p className="mt-0.5 text-[10px] text-slate-500">Chọn frame để chuyển video đến timestamp</p>
+        </div>
+        {isLoading && <span className="shrink-0 text-[10px] text-slate-400">Đang tải…</span>}
+      </div>
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2 lg:max-h-[58vh]">
+        {frames.map((frame) => {
+          const isSelected = frame.frame_id === candidate.frame_id;
+          const fps = typeof candidate.metadata?.fps === 'number' && candidate.metadata.fps > 0
+            ? candidate.metadata.fps
+            : 25;
+          const timestamp = resolveFrameTimestamp(frame.timestamp, frame.frame_id, fps);
+          const imageUrl = frame.image_url
+            ? withFreshKeyframeImageUrl(frame.image_url)
+            : getKeyframeImageUrl(candidate.video_id, frame.frame_id, frame.keyframe_index);
+          return (
+            <button
+              key={frame.frame_id}
+              ref={isSelected ? selectedRef : undefined}
+              type="button"
+              aria-current={isSelected ? 'true' : undefined}
+              aria-label={`Frame ${frame.frame_id}, keyframe ${frame.keyframe_index ?? 'không rõ'}, ${formatTimestamp(timestamp)}`}
+              onClick={() => selectFrame(frame)}
+              className={`grid w-full grid-cols-[7rem_1fr] gap-2 overflow-hidden rounded-lg border bg-white p-1.5 text-left transition ${isSelected ? 'border-blue-600 ring-2 ring-blue-600/20' : 'border-slate-200 hover:border-blue-400 hover:bg-blue-50/40'}`}
+            >
+              <div className="aspect-video overflow-hidden rounded-md bg-slate-200">
+                <img src={imageUrl} alt="" className="h-full w-full object-cover" loading="lazy" decoding="async" />
+              </div>
+              <div className="min-w-0 self-center">
+                <span className="block truncate font-mono text-[11px] font-semibold text-slate-800">Frame {frame.frame_id}</span>
+                <span className="mt-0.5 block font-mono text-[10px] text-slate-500">Keyframe {frame.keyframe_index ?? '—'}</span>
+                <span className="mt-1 flex items-center gap-1 font-mono text-[10px] text-slate-500"><Clock3 className="h-3 w-3" aria-hidden="true" />{formatTimestamp(timestamp)}</span>
+                {isSelected && <span className="mt-1 block text-[9px] font-semibold uppercase tracking-wide text-blue-700">Đang chọn</span>}
+              </div>
+            </button>
+          );
+        })}
+        {!isLoading && hasError && <p className="px-2 py-6 text-center text-xs text-rose-600">Không tải được danh sách frame.</p>}
+        {!isLoading && !hasError && frames.length === 0 && <p className="px-2 py-6 text-center text-xs text-slate-500">Video chưa có frame khả dụng.</p>}
+      </div>
+    </aside>
+  );
+}
+
 function InspectionDetailDialog({
   candidate,
   relatedFrames,
   onSelect,
+  onAddSubmissionBlock,
+  taskType,
+  qaAnswer,
   onClose,
 }: {
   candidate: Candidate;
   relatedFrames: Candidate[];
   onSelect: (candidate: Candidate) => void;
+  onAddSubmissionBlock: (block: Omit<SubmissionBlock, 'id'>) => void;
+  taskType: TaskType;
+  qaAnswer?: string;
   onClose: () => void;
 }) {
+  const [blockK, setBlockK] = useState<10 | 20 | 30 | 50>(10);
+  const [justAddedBlock, setJustAddedBlock] = useState(false);
   const watchUrl = typeof candidate.metadata?.watch_url === 'string' ? candidate.metadata.watch_url : null;
   const youtubeId = getYouTubeVideoId(watchUrl);
   const exactMatch = candidate.metadata?.exact_metadata_match !== false;
@@ -138,10 +317,48 @@ function InspectionDetailDialog({
               {exactMatch ? 'Có metadata chính xác trong Elasticsearch' : 'Không có frame chính xác · đang dùng metadata cấp video'}
             </p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Đóng kiểm tra frame" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              <div className="flex items-center gap-0.5 px-1 font-mono text-[10px] text-slate-500">
+                <span>k:</span>
+                {([10, 20, 30, 50] as const).map((kValue) => (
+                  <button
+                    key={kValue}
+                    type="button"
+                    onClick={() => setBlockK(kValue)}
+                    className={`rounded px-1.5 py-0.5 font-bold transition-colors ${blockK === kValue ? 'bg-blue-600 text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-200'}`}
+                  >
+                    {kValue}
+                  </button>
+                ))}
+              </div>
+              <Button
+                size="sm"
+                variant="primary"
+                className="h-7 gap-1 px-2.5 text-xs font-bold shadow-xs"
+                onClick={() => {
+                  onAddSubmissionBlock({
+                    task_type: taskType,
+                    video_id: candidate.video_id,
+                    start_frame: candidate.frame_id,
+                    k: blockK,
+                    before: 0,
+                    answer: qaAnswer,
+                  });
+                  setJustAddedBlock(true);
+                  window.setTimeout(() => setJustAddedBlock(false), 2000);
+                }}
+                title={`Nộp dải ${blockK} frame bắt đầu từ Frame ${candidate.frame_id}`}
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>{justAddedBlock ? 'Đã thêm dải!' : `+ Nộp dải ${blockK} frame`}</span>
+              </Button>
+            </div>
+            <button type="button" onClick={onClose} aria-label="Đóng kiểm tra frame" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+          </div>
         </header>
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto p-5 lg:grid-cols-[1.35fr_1fr]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto p-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <div className="space-y-4">
             <div className="aspect-video overflow-hidden rounded-xl bg-black">
               {youtubeId ? (
@@ -174,18 +391,17 @@ function InspectionDetailDialog({
                     <button
                       key={frame.candidate_id}
                       type="button"
-                      disabled={!isInDatabase}
                       onClick={() => onSelect(frame)}
                       className={`rounded-lg border px-2.5 py-2 text-left transition ${
                         isInDatabase
                           ? `cursor-pointer border-emerald-400 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200 hover:border-emerald-600 hover:bg-emerald-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 ${frame.candidate_id === candidate.candidate_id ? 'border-emerald-700 bg-emerald-100 ring-2 ring-emerald-400' : ''}`
-                          : 'cursor-default border-slate-200 bg-slate-50 text-slate-400'
+                          : `cursor-pointer border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-500 hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-500 ${frame.candidate_id === candidate.candidate_id ? 'border-amber-600 bg-amber-100 ring-2 ring-amber-300' : ''}`
                       }`}
-                      title={isInDatabase ? `Mở video tại ${frame.timestamp.toFixed(2)} giây` : 'Frame không có trong database'}
+                      title={`Mở video tại ${frame.timestamp.toFixed(2)} giây`}
                     >
                       <span className="block font-mono text-[10px] font-semibold">Frame {frame.frame_id}</span>
                       <span className={`mt-0.5 block text-[9px] ${isInDatabase ? 'text-emerald-700' : 'text-slate-400'}`}>
-                        {isInDatabase ? `${frame.timestamp.toFixed(2)}s · Nhấn để xem` : 'Không có'}
+                        {frame.timestamp.toFixed(2)}s · {isInDatabase ? 'Có database' : 'Video ước tính'}
                       </span>
                     </button>
                   );
@@ -193,36 +409,42 @@ function InspectionDetailDialog({
               </div>
             </div>
 
+            <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <h3 className="mb-3 text-sm font-semibold text-slate-900">Metadata của frame</h3>
+              <dl className="mb-4 grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-xs">
+                <dt className="text-slate-500">video_id</dt><dd className="font-mono">{candidate.video_id}</dd>
+                <dt className="text-slate-500">frame_id</dt><dd className="font-mono">{candidate.frame_id}</dd>
+                <dt className="text-slate-500">timestamp</dt><dd className="font-mono">{candidate.timestamp.toFixed(3)}s</dd>
+                <dt className="text-slate-500">keyframe_index</dt><dd className="font-mono">{String(candidate.metadata?.keyframe_index ?? '—')}</dd>
+              </dl>
+              <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-900 p-3 text-[11px] leading-relaxed text-slate-100">{JSON.stringify(candidate.metadata ?? {}, null, 2)}</pre>
+            </div>
           </div>
 
-          <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <h3 className="mb-3 text-sm font-semibold text-slate-900">Metadata của frame</h3>
-            <dl className="mb-4 grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-xs">
-              <dt className="text-slate-500">video_id</dt><dd className="font-mono">{candidate.video_id}</dd>
-              <dt className="text-slate-500">frame_id</dt><dd className="font-mono">{candidate.frame_id}</dd>
-              <dt className="text-slate-500">timestamp</dt><dd className="font-mono">{candidate.timestamp.toFixed(3)}s</dd>
-              <dt className="text-slate-500">keyframe_index</dt><dd className="font-mono">{String(candidate.metadata?.keyframe_index ?? '—')}</dd>
-            </dl>
-            <pre className="max-h-[52vh] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-900 p-3 text-[11px] leading-relaxed text-slate-100">{JSON.stringify(candidate.metadata ?? {}, null, 2)}</pre>
-          </div>
+          <InspectionFramesRail candidate={candidate} onSelect={onSelect} />
         </div>
       </section>
     </div>
   );
 }
 
-export function InspectionPage() {
+export function InspectionPage({
+  onAddSubmissionBlock,
+  onResetSubmission,
+  taskType = 'KIS',
+  qaAnswer,
+}: {
+  onAddSubmissionBlock: (block: Omit<SubmissionBlock, 'id'>) => void;
+  onResetSubmission: () => void;
+  taskType?: TaskType;
+  qaAnswer?: string;
+}) {
   const [input, setInput] = useState('');
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const references = useMemo(() => parseFrameReferences(input), [input]);
-  const databaseCandidates = useMemo(
-    () => candidates.filter((candidate) => candidate.metadata?.exact_metadata_match === true),
-    [candidates]
-  );
-
   const handleLoad = async () => {
     if (references.length === 0) {
       setError('Không tìm thấy dòng hợp lệ. Hãy dùng định dạng video_id,frame_id.');
@@ -233,6 +455,7 @@ export function InspectionPage() {
     setError(null);
     setCandidates([]);
     setSelectedCandidate(null);
+    onResetSubmission();
 
     const fpsMap = await api.getFpsMap().catch(() => ({} as FpsMap));
     const results = await Promise.allSettled(
@@ -260,7 +483,7 @@ export function InspectionPage() {
         <div className="mb-4">
           <h2 className="text-lg font-semibold text-slate-900">Kiểm tra kết quả đã tìm kiếm</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Dán mỗi kết quả trên một dòng theo định dạng <code>video_id,frame_id</code>. Có thể dán cả file CSV có hàng tiêu đề.
+            Dán mỗi kết quả trên một dòng.
           </p>
         </div>
 
@@ -268,7 +491,7 @@ export function InspectionPage() {
           aria-label="Danh sách kết quả cần kiểm tra"
           value={input}
           onChange={(event) => setInput(event.target.value)}
-          placeholder={'L25_V001,1250\nL25_V007,28719'}
+          placeholder={'L25_V001,1250\nL25_V007,28719\nL25_V012,14400,"20"'}
           className="min-h-40 w-full resize-y rounded-md border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
         />
 
@@ -286,21 +509,14 @@ export function InspectionPage() {
         </div>
       )}
 
-      {databaseCandidates.length > 0 && (
+      {candidates.length > 0 && (
         <ResultsGrid
-          candidates={databaseCandidates}
+          candidates={candidates}
           selectedCandidate={selectedCandidate}
           onSelectCandidate={setSelectedCandidate}
           hideScores
           highlightMetadataMatches
-          hideMissingMetadataImages
         />
-      )}
-
-      {candidates.length > 0 && databaseCandidates.length === 0 && (
-        <div className="rounded-xl border border-slate-200 bg-white px-5 py-10 text-center text-sm text-slate-500">
-          Không có frame nào trong danh sách paste tồn tại chính xác trong database.
-        </div>
       )}
 
       {selectedCandidate && (
@@ -308,6 +524,9 @@ export function InspectionPage() {
           candidate={selectedCandidate}
           relatedFrames={candidates.filter((item) => item.video_id === selectedCandidate.video_id)}
           onSelect={setSelectedCandidate}
+          onAddSubmissionBlock={onAddSubmissionBlock}
+          taskType={taskType}
+          qaAnswer={qaAnswer}
           onClose={() => setSelectedCandidate(null)}
         />
       )}

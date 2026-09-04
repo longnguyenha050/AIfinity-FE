@@ -947,7 +947,14 @@ export default function App() {
         )}
         </>}
 
-        {activePage === 'inspection' && <InspectionPage />}
+        {activePage === 'inspection' && (
+          <InspectionPage
+            onAddSubmissionBlock={addSubmissionBlock}
+            onResetSubmission={clearAllSubmissionBlocks}
+            taskType={taskType}
+            qaAnswer={qaResult?.answer}
+          />
+        )}
         {activePage === 'library' && <LibraryPage />}
         {activePage === 'history' && <HistoryPage />}
       </main>

@@ -2,6 +2,7 @@ import {
   FpsMap,
   ImageSearchOptions,
   ImageSearchResult,
+  ASRSearchRequest,
   KeyframeDetail,
   KeyframeNeighborsResponse,
   ParsedQuery,
@@ -87,6 +88,12 @@ export const api = {
       body: form,
     });
   },
+
+  searchAsr: (data: ASRSearchRequest): Promise<WorkflowResult> =>
+    request<WorkflowResult>("/search/asr", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
 
   // Query Management APIs
   createQuery: (data: QueryRequest): Promise<QueryStateRecord> =>

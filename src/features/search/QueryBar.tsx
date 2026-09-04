@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Language, RerankMode, TaskType } from '../../api/types';
 import { Button } from '../../components/Button';
-import { Search, RotateCcw, SlidersHorizontal, ChevronDown, ChevronUp, Image as ImageIcon, Check } from 'lucide-react';
+import { Search, RotateCcw, SlidersHorizontal, ChevronDown, ChevronUp, Image as ImageIcon, Check, Mic } from 'lucide-react';
 import { ImageSearchInput } from './ImageSearchInput';
 interface QueryBarProps {
   query: string;
@@ -16,9 +16,10 @@ interface QueryBarProps {
   mode?: 'auto' | 'review';
   setMode?: (m: 'auto' | 'review') => void;
   onSearch: () => void;
-  searchMode?: 'text' | 'image';
-  setSearchMode?: (mode: 'text' | 'image') => void;
+  searchMode?: 'text' | 'image' | 'asr';
+  setSearchMode?: (mode: 'text' | 'image' | 'asr') => void;
   onImageSearch?: (file: File) => void;
+  onAsrSearch?: () => void;
   isLoading: boolean;
   currentState: string;
   onReset: () => void;
@@ -31,6 +32,7 @@ export interface TopKSettings {
   captionTopK: number;
   ocrTopK: number;
   objectTopK: number;
+  asrTopK: number;
   fusionTopK: number;
   rerankTopK: number;
   vlmRerankTopK: number;
@@ -42,6 +44,7 @@ const DEFAULT_TOP_K: TopKSettings = {
   captionTopK: 100,
   ocrTopK: 100,
   objectTopK: 100,
+  asrTopK: 100,
   fusionTopK: 100,
   rerankTopK: 100,
   vlmRerankTopK: 100,
@@ -53,6 +56,7 @@ const TOP_K_FIELDS: Array<{ key: keyof TopKSettings; label: string; max: number 
   { key: 'captionTopK', label: 'Caption (ES + Qdrant)', max: 500 },
   { key: 'ocrTopK', label: 'Elasticsearch OCR', max: 500 },
   { key: 'objectTopK', label: 'Elasticsearch Object', max: 500 },
+  { key: 'asrTopK', label: 'Elasticsearch ASR', max: 500 },
   { key: 'fusionTopK', label: 'Fusion', max: 200 },
   { key: 'rerankTopK', label: 'LLM Rerank', max: 100 },
   { key: 'vlmRerankTopK', label: 'VLM Rerank', max: 100 },
@@ -74,6 +78,7 @@ export const QueryBar: React.FC<QueryBarProps> = ({
   searchMode = 'text',
   setSearchMode,
   onImageSearch,
+  onAsrSearch,
   onSearch,
   isLoading,
   currentState,
@@ -94,7 +99,8 @@ export const QueryBar: React.FC<QueryBarProps> = ({
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (query.trim() && !isLoading) {
-        onSearch();
+        if (searchMode === 'asr') onAsrSearch?.();
+        else onSearch();
       }
     }
   };
@@ -129,6 +135,19 @@ export const QueryBar: React.FC<QueryBarProps> = ({
           <ImageIcon className="w-3.5 h-3.5" />
           <span>Tìm bằng hình ảnh</span>
         </button>
+        <button
+          type="button"
+          onClick={() => setSearchMode?.('asr')}
+          aria-pressed={searchMode === 'asr'}
+          className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+            searchMode === 'asr'
+              ? 'bg-blue-50 text-blue-700 border border-blue-200 shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <Mic className="w-3.5 h-3.5" />
+          <span>Tìm bằng lời thoại (ASR)</span>
+        </button>
       </div>
 
       {searchMode === 'image' ? (
@@ -153,9 +172,11 @@ export const QueryBar: React.FC<QueryBarProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={language === 'en'
-              ? "Enter an English video search query... (Press '/' to focus)"
-              : "Nhập câu truy vấn tìm kiếm video AIC 2026... (Ấn '/' để nhắm vào ô này)"}
+            placeholder={searchMode === 'asr'
+              ? 'Nhập câu thoại hoặc từ khóa đã được nói trong video...'
+              : language === 'en'
+                ? "Enter an English video search query... (Press '/' to focus)"
+                : "Nhập câu truy vấn tìm kiếm video AIC 2026... (Ấn '/' để nhắm vào ô này)"}
             rows={2}
             className="w-full pl-10 pr-24 py-2.5 bg-slate-50 border border-slate-200 rounded-md text-xs font-sans text-slate-900 placeholder:text-slate-400 focus:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30 resize-none transition-[background-color,border-color,box-shadow]"
           />
@@ -172,12 +193,13 @@ export const QueryBar: React.FC<QueryBarProps> = ({
             <Button
               size="sm"
               variant="primary"
-              onClick={onSearch}
+              onClick={searchMode === 'asr' ? onAsrSearch : onSearch}
               isLoading={isLoading}
               disabled={!query.trim()}
               className="h-8 shadow-xs"
             >
-              <Search className="w-3.5 h-3.5 mr-1" /> Tìm kiếm
+              {searchMode === 'asr' ? <Mic className="w-3.5 h-3.5 mr-1" /> : <Search className="w-3.5 h-3.5 mr-1" />}
+              {searchMode === 'asr' ? 'Tìm lời thoại' : 'Tìm kiếm'}
             </Button>
           </div>
         </div>

@@ -108,6 +108,7 @@ export interface QueryRequest {
   caption_top_k?: number;
   ocr_top_k?: number;
   object_top_k?: number;
+  asr_top_k?: number;
 }
 
 export interface ApproveQueryRequest {
@@ -139,10 +140,21 @@ export interface OCRExtract {
   [key: string]: unknown;
 }
 
+export interface ASRExtract {
+  point_id?: string | null;
+  text?: string | null;
+  chunk_index?: number | null;
+  segment_indices?: number[] | null;
+  start_ms?: number | null;
+  end_ms?: number | null;
+  [key: string]: unknown;
+}
+
 export interface CandidateMetadata {
   caption?: CaptionExtract | string | null;
   object?: ObjectExtract | string | null;
   ocr?: OCRExtract | string | null;
+  asr?: ASRExtract | string | null;
   is_fallback?: boolean;
   retrieval_backend?: "qdrant_siglip2" | "qdrant_caption" | "es_caption" | "hybrid_caption" | "es_ocr" | "es_object" | string;
   embedding_model?: string;
@@ -477,6 +489,12 @@ export interface ImageSearchResult {
   input_image: InputImageMetadata;
   duration_ms: number;
   token_usage?: TokenUsageSummary | null;
+}
+
+export interface ASRSearchRequest {
+  query: string;
+  language?: Language;
+  top_k?: number;
 }
 
 export interface KeyframeDetail {

@@ -132,4 +132,26 @@ describe('QueryBar Component', () => {
 
     expect(screen.getByText(/Kéo và thả ảnh vào đây/i)).toBeInTheDocument();
   });
+
+  it('runs a dedicated ASR search from the speech-search mode', () => {
+    const onAsrSearch = vi.fn();
+    render(
+      <QueryBar
+        query="phở sắn"
+        setQuery={vi.fn()}
+        taskType="KIS"
+        setTaskType={vi.fn()}
+        searchMode="asr"
+        onSearch={vi.fn()}
+        onAsrSearch={onAsrSearch}
+        isLoading={false}
+        currentState="IDLE"
+        onReset={vi.fn()}
+      />
+    );
+
+    expect(screen.getByPlaceholderText(/câu thoại hoặc từ khóa/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Tìm lời thoại/i }));
+    expect(onAsrSearch).toHaveBeenCalledTimes(1);
+  });
 });

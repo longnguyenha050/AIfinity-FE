@@ -31,10 +31,12 @@ function getSourceBadgeLabel(cand: Candidate): string {
   if (backend === 'es_caption') return 'ES · Caption';
   if (backend === 'es_ocr') return 'ES · OCR';
   if (backend === 'es_object') return 'ES · Object';
+  if (backend === 'es_asr') return 'ES · ASR';
   if (cand.source === 'visual') return 'Visual · SigLIP';
   if (cand.source === 'caption') return 'Caption';
   if (cand.source === 'ocr') return 'OCR';
   if (cand.source === 'object') return 'Object';
+  if (cand.source === 'asr') return 'ASR';
   return String(cand.source || 'visual');
 }
 
@@ -97,6 +99,10 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
   const isPriority = candidate.rank <= 4;
   const statusBadge = getStatusBadge(candidate);
   const sourceLabel = getSourceBadgeLabel(candidate);
+  const asrMetadata = candidate.metadata?.asr;
+  const asrText = asrMetadata && typeof asrMetadata === 'object' && 'text' in asrMetadata
+    ? String(asrMetadata.text ?? '')
+    : '';
   const isExactMetadataMatch =
     highlightMetadataMatches && candidate.metadata?.exact_metadata_match === true;
   const shouldHideImage =
@@ -242,6 +248,12 @@ export const ResultCard: React.FC<ResultCardProps> = memo(({
             </span>
           </span>}
         </div>
+
+        {asrText && (
+          <p className="line-clamp-3 rounded-md border border-violet-100 bg-violet-50 px-2 py-1.5 text-[10px] leading-relaxed text-violet-900" title={asrText}>
+            {asrText}
+          </p>
+        )}
 
         {candidate.metadata?.matched_events && candidate.metadata.matched_events.length > 0 && (
           <div className="flex flex-wrap gap-1">

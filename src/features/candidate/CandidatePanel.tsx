@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { getKeyframeImageUrl, withFreshKeyframeImageUrl } from '../../api/client';
-import { Candidate, CaptionExtract, KeyframeDetail, ObjectExtract, OCRExtract, SubmissionBlock, TaskType } from '../../api/types';
+import { ASRExtract, Candidate, CaptionExtract, KeyframeDetail, ObjectExtract, OCRExtract, SubmissionBlock, TaskType } from '../../api/types';
 import { Button } from '../../components/Button';
 import { getYouTubeVideoId } from '../../utils/youtube';
 import { getR2VideoUrl } from '../../utils/videoSource';
@@ -207,6 +207,19 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
   if (!ocrConcatText && Array.isArray((captionObj as Record<string, unknown>).ocr_queries)) {
     ocrConcatText = ((captionObj as Record<string, unknown>).ocr_queries as string[]).join(' ');
   }
+
+  // Extract ASR transcript metadata from dedicated speech-search results.
+  const rawAsr = candidate.metadata?.asr;
+  const parsedAsrJson = parseJsonSafely<Record<string, unknown>>(rawAsr);
+  const asrObj: ASRExtract =
+    parsedAsrJson ||
+    (typeof rawAsr === 'object' && rawAsr !== null
+      ? (rawAsr as ASRExtract)
+      : {});
+  const asrText = typeof asrObj.text === 'string' ? asrObj.text.trim() : '';
+  const asrRange = typeof asrObj.start_ms === 'number' && typeof asrObj.end_ms === 'number'
+    ? `${(asrObj.start_ms / 1000).toFixed(2)}s – ${(asrObj.end_ms / 1000).toFixed(2)}s`
+    : null;
 
   // Extract structured Object data safely
   const rawObject =
@@ -673,6 +686,21 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
                     <span className="text-[10px] italic text-slate-400">Không ghi nhận văn bản OCR cho khung hình này.</span>
                   )}
                 </div>
+
+                {/* asr-extract.text */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between font-mono text-[10px] font-semibold text-violet-700">
+                    <span>asr-extract.text</span>
+                    {asrRange && <span className="font-normal text-slate-400">{asrRange}</span>}
+                  </div>
+                  {asrText ? (
+                    <div className="rounded-md border border-violet-100 bg-violet-50/70 p-2 font-mono text-[11px] leading-relaxed text-violet-950">
+                      {asrText}
+                    </div>
+                  ) : (
+                    <span className="text-[10px] italic text-slate-400">Không ghi nhận transcript ASR cho khung hình này.</span>
+                  )}
+                </div>
               </div>
 
               {/* Card 3: Metadata & Database Record */}
@@ -711,6 +739,16 @@ export const CandidatePanel: React.FC<CandidatePanelProps> = ({
                   {candidate.metadata?.full_keyframe_id && (
                     <div>
                       <span className="text-slate-400">keyframe_id:</span> {String(candidate.metadata.full_keyframe_id)}
+                    </div>
+                  )}
+                  {asrObj.chunk_index != null && (
+                    <div>
+                      <span className="text-slate-400">asr chunk_index:</span> {String(asrObj.chunk_index)}
+                    </div>
+                  )}
+                  {asrObj.point_id && (
+                    <div className="col-span-2">
+                      <span className="text-slate-400">asr point_id:</span> {String(asrObj.point_id)}
                     </div>
                   )}
                 </div>

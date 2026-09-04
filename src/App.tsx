@@ -63,7 +63,7 @@ export default function App() {
   );
   const [mode, setMode] = useState<'auto' | 'review'>('auto');
   const [rerankMode, setRerankMode] = useState<RerankMode>('off');
-  const [searchMode, setSearchMode] = useState<'text' | 'image'>('text');
+  const [searchMode, setSearchMode] = useState<'text' | 'image' | 'asr'>('text');
 
   const setLanguage = (value: Language) => {
     setLanguageState(value);
@@ -121,6 +121,7 @@ export default function App() {
     captionTopK: 100,
     ocrTopK: 100,
     objectTopK: 100,
+    asrTopK: 100,
     fusionTopK: 100,
     rerankTopK: 100,
     vlmRerankTopK: 100,
@@ -499,6 +500,37 @@ export default function App() {
     }
   };
 
+  const handleExecuteAsrSearch = async () => {
+    const trimmedQuery = query.trim();
+    if (!trimmedQuery) return;
+    setIsLoading(true);
+    setSearchError(null);
+    setHistoryResultMessage(null);
+    setQaResult(null);
+    setTrakeResult(null);
+    setSelectedCandidate(null);
+    setCandidates([]);
+    setSubmissionBlocks([]);
+    setAcceptedCandidateIds([]);
+    setRejectedCandidateIds([]);
+    setCurrentStateRecord(null);
+    setQueryIdInUrl(null);
+
+    try {
+      const result = await api.searchAsr({
+        query: trimmedQuery,
+        language,
+        top_k: topKSettings.asrTopK,
+      });
+      applyWorkflowResult(result);
+    } catch (err) {
+      console.error('ASR search error:', err);
+      setSearchError(err instanceof Error ? err.message : 'Không thể tìm kiếm lời thoại ASR.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleApproveQueryPlan = async (updatedParsed: ParsedQuery) => {
      if (!currentStateRecord) return;
      setIsLoading(true);
@@ -798,6 +830,7 @@ export default function App() {
           searchMode={searchMode}
           setSearchMode={setSearchMode}
           onImageSearch={(file) => void handleExecuteImageSearch(file)}
+          onAsrSearch={() => void handleExecuteAsrSearch()}
           onSearch={() => void handleExecuteSearch()}
           isLoading={isLoading}
           currentState={currentStateRecord?.state || 'IDLE'}
@@ -818,7 +851,7 @@ export default function App() {
         {searchError && (
           <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
             <span>{searchError}</span>
-            <Button size="sm" variant="secondary" onClick={() => void handleExecuteSearch()} disabled={isLoading}>Thử lại</Button>
+            <Button size="sm" variant="secondary" onClick={() => void (searchMode === 'asr' ? handleExecuteAsrSearch() : handleExecuteSearch())} disabled={isLoading}>Thử lại</Button>
           </div>
         )}
 
